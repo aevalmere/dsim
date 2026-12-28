@@ -1,6 +1,6 @@
 import type { Alliance, Artifact, RobotCommand, RobotState, World } from '../../../types';
 import { BB_HOOD_DEFAULT_DEG, BB_RAMP_BAR_E, BB_POLLEN_R, BB_RAMP_EMBED_DEPTH, bbHeightNow } from '../config';
-import { bbStageTakes } from '../intakeStage';
+import { bbRampHeldUp, bbStageTakes } from '../intakeStage';
 import { bbBarStep, bbOnCapture, bbSorterTakes, bbSorterTick } from '../nectarReject';
 import { capturePollen } from '../elements';
 import {
@@ -24,6 +24,7 @@ import {
   bbRampReverse,
   bbRampSettled,
   bbRampStep,
+  bbRampWait,
   bbRampSwingProgress,
   bbSlewTurret,
   bbTurretOnTarget,
@@ -245,8 +246,10 @@ export function elements3dAimAndLaunch(
     // turret slew just below, with the same `enabled` gate driver control runs under.
     bbRampStep(rob, cmds.get(rob.id), enabled, world.time);
     bbBarStep(world, rob, cmds.get(rob.id), enabled);
+    // (folded for the start the ramp hangs off an intake that is still up, and lowers once that is down)
+    if (bbRampHeldUp(rob, world.time)) bbRampWait(rob, world.time);
     // THE SWING GUARD, right after the toggle — see `bbRampSwingStep3d`'s own header.
-    bbRampSwingStep3d(world, rob);
+    else bbRampSwingStep3d(world, rob);
     const launcher = bbLauncherOf(rob.spec, BB_HOOD_DEFAULT_DEG);
     /**
      * ⚠️ **THE PASS IS HANDLED HERE AT ALL, WHICH IT WAS NOT.** `bbPass` shipped wired into

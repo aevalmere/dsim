@@ -97,7 +97,7 @@ Spec: `docs/biobuzz/plan-3d.md` (owner decisions in §12). **One game, two physi
 `World.biobuzz.physics` is `'2d' | '3d'` (absent reads `'2d'`; read it ONLY through
 `biobuzzPhysics(world)`); `biobuzzStep` dispatches to `step2d` (the untouched pipeline above) or
 `step3d`. The 2D pipeline is PERMANENT (owner rule): every existing check must stay
-byte-identical.
+byte-identical. (`SIM_PATCH` 23 is the owner's one exception so far: the start's fold, below.)
 
 ⚠️ **EVERY SERVER-CONNECTED MATCH IS 3D — nobody picks** (owner ruling, 2026-09-18). Record runs,
 ranked, matchmade, custom code rooms, spectators and LAN all run `'3d'` for a game whose
@@ -834,8 +834,19 @@ newest-first — it is never ranked, which is what keeps the two eras from meeti
     `turretLocal` gives the place: the end of that room its cell is at, the middle of it for a middle cell, then clear
     of the Box Tube. So "center" is the middle of the DECK, about 1 in back of the robot's with a front intake. On a
     robot too short for a bearing the panel runs out over the intake to carry it (`lip`).
-  - A double turret's bearings are 2.6 in and its heads clear each other whichever way each one faces. Side by side that
-    takes 16.5 in of width. `BB3_TURRET_R` 4.17 and `BB3_NECTAR_TURRET_R` 4.7 are the drawn heads' own sweeps, and
+  - ⚠️ **A DOUBLE TURRET HAS A LIP TOO** (`SIM_PATCH` 22; owner, 2026-12-27: "There are existing robots that are single
+    intake double turret front and back but ours can't fit? Makes no sense. It is probably possible to do double intake
+    double turret also"). Only a single had one, so a double lost 2.8 in at each intake. Its lip is a tongue (`tongue`)
+    no wider than the bearing needs, held up by its own folded edge and two ribs (`lipParts`), and never past the chassis.
+    ⚠️ **ONE RUN OUT 1.4 in OR MORE STANDS ON POSTS** (`bbPlatePosts`; owner, 2026-12-28: "the front shooter is basically
+    unsupported below", naming Droid Force 23849, whose two turrets share one flat plate on round posts). There the panel is
+    as wide as the deck with its corners cut, on two posts from the chassis, between the intake's belts and behind its
+    roller. A post stands where a stage would swing, so that intake is bolted on: no fold, no lift, its hinge two stubs.
+    A double's bearings are 1.9 to 2.6 in, the least that fits. ⚠️ **FRONT AND BACK OVER ONE INTAKE IS 15 in LONG, NO MORE AND
+    NO LESS** (`SIM_PATCH` 26): its intake is bolted on, 18 in with it out, and only with the POLLEN head opposite the intake,
+    so the coercer swaps the two heads before it moves them (`sameSpots`). Side by side is 16 in wide, over two intakes too.
+    Front and back over two intakes, or left and right over side ones, fits no legal size: it becomes the diagonal (`fit/double`).
+  - Two heads clear each other whichever way each one faces. `BB3_TURRET_R` 4.17 and `BB3_NECTAR_TURRET_R` 4.7 are the drawn heads' own sweeps, and
     `BB_HEAD_REACH` their nose, tail and side: lane FIT measures all of them, so a redrawn head that grows fails there.
   - `bbDumperStand` is a dumper's four feet (its bucket is as wide as they allow, and `bbDumperLine` the line it
     releases along), `bbFixedPlinth` a fixed shooter's stand, `bbTubeBase` the Box Tube's mast.
@@ -843,9 +854,12 @@ newest-first — it is never ranked, which is what keeps the two eras from meeti
     is, then this size with parts moved, then the smallest bigger chassis. `bbCoerceSpec` ends in it, so a stored robot
     loads as that. ⚠️ It never takes a mechanism off. `bbPickCell` is what the builder offers, with a reason for the rest,
     and `bbSizeLimits` stops the size dials where the build still fits.
+  - ⚠️ **ONE HEAD FOR POLLEN AND NECTAR IS THE NECTAR HEAD** (`bbHeadSize`, `mechs.ts`): a single turret or fixed shooter on
+    a mixed feed takes its sweep, reach and height everywhere. Ask that helper, never the turret's index.
   - A double turret and a Box Tube never fit with front and back intakes, so those are greyed out, and with side
     intakes only on 18 x 18. A Box Tube never stands at an edge an intake is on.
-  - Under a map are at most two short lines (`bbFitNotes`); a cell's own reason (`BB_NO_FIT`) is its title and label.
+  - ⚠️ **NOTHING IS WRITTEN UNDER A MAP** (owner, 2026-12-27: "Stuff like this is ai slop description text"). A greyed cell
+    speaks for itself; its reason (`BB_NO_FIT`, a few words) is its title and label.
   - Lane FIT asks for every launcher in every cell with every Box Tube and measures the answers against the DRAWN
     panel. ⚠️ It costs a minute and a half: searching for a bigger chassis is up to 0.4 s, cold.
 - ⚠️ **THE INTAKE IS TWO MACHINES, AND EITHER ONE SWINGS** (owner, 2026-12-25: intakes "drop down at game
@@ -875,7 +889,7 @@ newest-first — it is never ranked, which is what keeps the two eras from meeti
     like the intake plate and stuff were pretty nice"): the pivot plates, links and side arms, and the holed bar
     (`renderKitIntake.ts`, `arm`, `strut`). Low draws the same outlines plain. Its motor and lift servo are in the body.
   - **THE STAGE FLOATS** (`stageFloat`): an element under a wheel lifts the stage until the wheel squeezes it
-    by 0.05 to 0.15 in, 0.06 s to settle back. On a NECTAR that is 0.2 to 0.3 rad.
+    by 0.05 to 0.15 in, 0.06 s to settle back. On a NECTAR that is 0.2 to 0.3 rad. A FIXED one (below) stays put.
   - **IT FOLDS BEFORE THE MATCH AND LIFTS WHOLE WHEN FULL.** ⚠️ A full hopper is the LIFT, never
     the fold: folded, the front roller is up 6 in and the second stage 1.5, and the owner read that as "lifting
     only one intake when full" twice (2026-12-26). It rises LEVEL (`stagePose`'s `full`), both stages by the
@@ -884,12 +898,32 @@ newest-first — it is never ranked, which is what keeps the two eras from meeti
     are you handling the fact that the intake may drop onto a wall or another robot?", "Why is it only in drawing?").
     `intakeStage.ts` owns it: `bbStageRules` (what a build's mouth does), `bbStageTick` (when), `bbStageSolids` (what is
     solid), `bbStagePose` (what the scene draws, waiting included). The FOLD lane checks all of it.
+    - ⚠️ **NOT EVERY INTAKE MOVES** (`SIM_PATCH` 24, `bbIntakeFolds`; owner, 2026-12-28: "not all intakes lift up and down.
+      This should be a choice OR this should be something that is chosen for the user automatically based on drivebase
+      size"). FIXED is bolted on: it never folds or lifts, has no `bbStage`, starts on its lowered footprint, and a ramp
+      press at the start lowers at once. FOLDING is everything below. `bbStageRules` is the one place that applies it.
+      - **By size**: Fixed where chassis and reach (and `BB_SIDE_ROLLER_PROTRUDE`) are 18 in or less both ways, else
+        Folding. StarterBot, Pollinator and Skimmer are Fixed at exactly 18.0 in; Forager and Sniper fold.
+        A launcher on the mouth's own edge pushes the drawing further out (`BbStageRule.proud`), and that counts.
+      - **Under a turret on posts** (`bbIntakePosted`: a deck lip of 1.4 in or more over any mouth) it is Fixed, a sandbox
+        robot's too: the posts stand where the stage would swing. So such a robot has to fit 18 in with its intake out.
+      - **The player's pick** is `BbIntakeSpec.arm` ("Intake arm" in the builder). The coercer keeps it only where it fits
+        and differs from the build's own answer. Fixed past 18 in is a sandbox robot's alone. An import has no pick, nor
+        has a build none of whose mouths could fold (`bbIntakeArmMatters`).
+      - A scene about the fold asks for it (`folding`, the harness): most small test robots are Fixed now.
     - **State**: `RobotState.bbStage`, two numbers a mouth (what, since which tick). Absent means every mouth is down, which
       is most of a match. It changes at transitions only. A new `BB_STAGE_*` code must go in `worldDigest` too.
-    - **The rules are short on purpose**: the sim must not run `bbIntakeLay`'s search. They were fitted to it over 5,677
-      mouths: folded, the drawing stands at most 0.48 in past the solid (10 mouths over 0.25); lifted, the solid is at most
-      0.16 in above the drawing. Move the layout and `fold/rule` says so. A mouth that cannot fold usefully (Skimmer and
-      Forager in front, a launcher right over it) stays down before the match, and a ramp never moves.
+    - **The rules are short on purpose**: the sim must not run `bbIntakeLay`'s search. They were fitted to it (`foldedOutOf`)
+      over 3,978 mouths: folded, the drawing stands over 0.25 in past the solid at 83 and over 0.5 at 5. Move the layout and
+      `fold/rule` says so. A mouth that cannot fold usefully (a Box Tube on its edge, a head over it on a deck under 8 in)
+      stays down before the match.
+    - ⚠️ **THE START IS THE CHASSIS, NOT THE RAMP** (`SIM_PATCH` 22; owner, 2026-12-27: "it is for smaller footprint when
+      beginning the game. but right now your flower ramp design makes it so that is the footprint and also you dont really
+      allow for smaller stuff"). Past the chassis at the start: 0.25 in for a POLLEN sweeper, 0.7 with a FLOWER ramp, 1.25
+      with 96 mm wheels, 1.35 to 3 for side rollers, 2.5 at most on a 10 in robot
+      (`fold/footprint`). It was the full reach, 3 to 5, for every ramp. A mouth that is only folded for the start is not
+      solid any other way in play: a LIFTED ramp mouth is solid as lowered. A double's head past its edge counts too
+      (`BbStageRule.head`). A ramp or NECTAR bar asked for before the intake is down waits for it, tap or hold (`bbRampHeldUp`, `bbRampWait`).
     - **Folded**, the mouth is one lintel as deep as the stage still stands out. **Lifted**, it is one flat box over the whole
       mouth, up by the lift, at the full reach. ⚠️ Never two arms: a fork caught on the HIVE's foot bars and yawed the
       robot. Below it the mouth is open to the frame, so a foot bar passes under and meets the frame's flat face.
@@ -906,16 +940,20 @@ newest-first — it is never ranked, which is what keeps the two eras from meeti
       tick: the ramp first.
     - **The start** is seated on the FOLDED footprint (`bbStartFootprint`: spawn, `bbEvalStart`, `bbSnapStart`, the editor's
       outline). A pose saved for the lowered footprint is still legal. LEAVE counts a wall that either footprint touches
-      (`bbWallsAtStart`), or a robot seated folded, or one seated lowered, had left by standing still. In 2D the
-      intake is always down.
+      (`bbWallsAtStart`), or a robot seated folded, or one seated lowered, had left by standing still.
+    - **2D HAS THE FOLD AND NOT THE LIFT** (`SIM_PATCH` 23, `intakeStages2d` in `play.ts`): from above a lifted intake has the
+      lowered one's footprint. A folded mouth is drawn in from `robotExtents` and comes down once the band it adds is clear of
+      walls, structures and robots. ⚠️ Both flanks go together: the 2D footprint is as wide to the left as to the right, so one
+      flank down pushed a robot 0.7 in off the wall its other flank was folded against. `drawRobot.ts` (`foldMouth`) draws it.
+    - ⚠️ **A STAGED 2D SCENE STARTS FOLDED TOO.** One set part-way through a match drops the state (`intakeDown`, the harness);
+      `intakeStaysDown` gives the run from before the patch, bit for bit.
     - Bots, autos and Zenith's outline read the LOWERED footprint: that is what drives. An import has no stage.
   - **What folds inside 18 in.** `L.out` is how far the folded stage stands past the frame. The robot fits if
     its length (or width, for a flank) plus the `out` of both ends is 18 or less. Every starter robot fits
-    (`intake/cube`). On a plain sweeper at 16 in tall, 73 of 80 POLLEN builds and 51 of 80 mixed ones do (a
-    ratchet). What does not: a chassis within `out` of 18 in, which is most at 16 in long and all at 18; a
-    launcher right over the mouth on a 14 in robot, where the stage has nowhere to go (3 to 5 in); a FLOWER
-    ramp with side rollers; a flank mouth beside a twin turret. Making those fit is a build rule (a shorter
-    frame limit, or no launcher over an intake), not a drawing.
+    (`intake/cube`), and so does every other standard one: the chassis is cut until it does (`legal.ts`, below).
+  - **UNDER A HEAD OR A BEARING IT HANGS BACK INSTEAD** (`L.tuck`): the arms swing up past both sides of the panel and the
+    roller hangs under it. No second stage on such a mouth, and a NECTAR bar stays near parked (`barStow`). Tried where
+    the ordinary fold ends over 1.6 in out, and kept for half an inch under a lip, three quarters elsewhere.
   - **Nothing touches.** `scripts/smoke-biobuzz/intakeClear.ts` measures on the built group: every wheel's swept
     cylinder is 0.07 in or more from every part that does not turn with it, and the stage, the ramp and the
     NECTAR bar cross nothing, down, floated, half folded and folded, the ramp in and out, every turret head
@@ -931,7 +969,9 @@ newest-first — it is never ranked, which is what keeps the two eras from meeti
   - **The FLOWER ramp** is one plain sheet in the accent between two rails: nothing on it. Its flat is the
     sim's blade to 1e-3 (`BB_RAMP_IN` to `BB_RAMP_OUT`), and its back edge turns down, drawn only. A
     near-black accent is lifted to a smoke grey (`sheetTint`), or the sheet is lost against the floor. Folded,
-    it leans forward (`L.lean`) as far as a turret head over the mouth needs, and the stage folds behind it.
+    it leans forward (`L.lean`) as far as a turret head over the mouth needs. **For the start its pivot swings back over
+    the frame** on an arm of its own (`L.visor`, `rampAt`, `poseRamp`) and the sheet stands across the folded stage.
+    `visorPath` plans the arm and the turn against the stage's own swing so they never meet on the way.
   - **The parked NECTAR bar leans 0.6 rad forward** (`BAR_LEAN`), clear of every head by 0.03 or more, twins at
     the mouth's corners included; 0.5 rad is not. The pose is drawn only: the sim reads `bbBarOut` and
     `bbBarAt`, and the swing takes `BB_BAR_DEPLOY_S` whatever its angle.
@@ -1916,11 +1956,11 @@ newest-first — it is never ranked, which is what keeps the two eras from meeti
   (`scene/renderKitShooter.ts`, in the kit). High's `dressShooter` takes the plain meshes off the same nodes and hangs its
   own there, by the same names, so the poses and the lane read both.
   - ⚠️ **ONE LAYOUT, BOTH TIERS** (2026-12-26): `headLay` says where the motors, the plates' feet,
-    the rods and the turntable are, and `bbHeadPlate`, `bbHoodSheet`, `bbHoodArm`, `bbLeaf`, `bbGuide`, `bbTiltPlate` and
+    the rods and the turntable are, and `bbHeadPlate`, `bbHoodSheet`, `bbHoodArm`, `bbLeaf`, `bbGuide`, `bbRamp` and
     `bbUpright` are the outlines. High pockets those and adds bearings, screws and pulleys. ⚠️ Its pocketed aluminium
-    plates are what the owner asked to keep: do not close them. Every plate has one rib language (`truss`): straight ribs
-    from the shaft to the rim, tied half way by a zigzag, so a pocket is a triangle. ⚠️ No pocket may follow the hood's
-    arc: it reads as a slot.
+    plates are what the owner asked to keep: do not close them. ⚠️ **FEW AND LARGE** (`facets`: four rounded pockets, three on
+    topspin). A thin zigzag truss filled a small plate with slivers and read as noise. ⚠️ No pocket may follow the
+    hood's arc: it reads as a slot.
   - ⚠️ **THE ONLY MOTORS ON A ROBOT ARE THE FLYWHEEL'S: TWO ON A SINGLE LAUNCHER, ONE ON EACH HEAD OF A DOUBLE TURRET**
     (owner, 2026-12-26: "all shooters have two motors unless it is double turret in which case it has to be one motor
     each", "YOu are using way too many motors"). `bbShooterMotors(spec)`. They lie between the plates behind the hood, one
@@ -1938,8 +1978,15 @@ newest-first — it is never ranked, which is what keeps the two eras from meeti
     4.11 (4.61); deflector 2.95 (3.67). The table is the bearing's round and reaches
     out only under the plates' feet (`bbTable`): a round wide enough for the feet stood in the next turret.
   - **The side plate is one piece** (`bbHeadPlate`), motors to shaft, and has no slot and no hole for the hood (owner, 2026-09-21: "the
-    shooter's parallel plate should not be split in a half (there shouldn't be a hole for the hood)"). Its back corner is
-    high enough to stand beside the hood at a HIVE shot; on a pass the hood rises over it on its arms.
+    shooter's parallel plate should not be split in a half (there shouldn't be a hole for the hood)"). ⚠️ **IT STAYS LOW**:
+    the tight line round the shaft, the motors and the feet, so the hood stands clear of it at every shot. With a corner
+    up beside the hood the head was a tent that hid its one moving part (owner, 2026-12-27: "The design choices
+    fundamentally dont make sense").
+  - ⚠️ **ONE LAUNCHER FOR BOTH SIZES IS THE NECTAR'S HEAD** (`bbHeadSize`, 2026-12-27; owner: "Nectar+pollen single turret
+    usually reuqires a lot more complex shooter that can handle both"). A single turret or fixed shooter on a POLLEN +
+    NECTAR feed has the NECTAR's dimensions, muzzle and reach, in the sim and in the picture. Its hood is lined with a foam pad
+    (`linerParts`) in to the POLLEN's `hoodR`: a POLLEN is pinched by it, a NECTAR squeezes it flat. ITKAN's V7 does it with two
+    wheels at either end of one long head, about 14.7 in at our sizes, which no turret here has room for.
   - **The wheels turn while the robot holds an element** (`shotWheels`, `poseHeld`): a wheel under the
     element carries its top forward, one over it its bottom, counter rollers go against the wheel. A held
     element is the field's own, holes and all (`heldSite`).
@@ -1962,7 +2009,8 @@ newest-first — it is never ranked, which is what keeps the two eras from meeti
     - A tie rod, screw or stop on the inside of the sheet is in the element's way: they go behind it.
 - ⚠️ **THE SANDBOX LAUNCHER HEADS** (`spec.sandbox.shot`, `scene/renderShotHeads.ts`, a lazy chunk). Three more machines
   on the standard head's frames: same turntable, axle node and `bb-turret-exit`, so the exit is `bbMuzzleLocal`'s at
-  every hood angle and nothing in the sim knows. `backspin` IS the standard head. This file is Low's and Medium's
+  every hood angle and nothing in the sim knows, but for topspin, whose exit is its own (`bbTopMuzzle`). ⚠️ Ask `bbMuzzleOf`,
+  which answers for the build. `backspin` IS the standard head. This file is Low's and Medium's
   shape and the arithmetic; High draws each in pocketed plate over it (`renderKitShooter.ts`).
   - **Deflector**: ⚠️ **NOTHING POWERED IS DRAWN** (owner: "Deflector has no wheels above turret. There are NO actuators
     above turret"). Its wheel, motors and servos are under the top panel, out of sight. Above:
@@ -1973,25 +2021,15 @@ newest-first — it is never ranked, which is what keeps the two eras from meeti
     (`bbDeflectorSlide`), so an element touches the face where it turns at every angle (0.01 in, `robot/hoods`). ⚠️ The
     face stays FLAT: the element meets it once, and a curve that suits one angle digs into it at another. Its hinge is a
     pin each side; one across the head was in the element's way. Smoke: `robot/deflector` (`deflectorKit.ts`).
-  - **Topspin** (redrawn 2026-12-25; owner: "it does not typically have a floating flywheel"): the wheel is
-    high at the back, over the element, in a TILTING BOX: two broad cheeks over the sides of the element, the
-    guide and the wheel (`bbArmOutline`), whose rim alone stands out, with the entry sheet and a panel behind
-    the wheel across them. The cheeks turn inside two fixed plates (`bbTiltPlate`) that run from the turntable
-    round the back of the pivot, out to where the wheel's bearing passes, so no tilt shows a gap between head
-    and turret. Behind the feed, two uprights on a bar between the fixed plates (`bbBackWall`) stand either
-    side of the tyre and the entry sheet slides over them. The motors are on the pivot, inside the guide, so the
-    belt keeps its length: one, or a single launcher's two end to end, one from either plate. ⚠️ Nothing stands in front
-    of the pivot: a second motor there hung an inch past the turntable (owner, 2026-12-26). The fixed plates and the
-    cheeks are pocketed on High; the lane bounds how open the head is from the side (12 % on Low, 45 % on High) and how
-    much of the wheel is outside its cheeks, and a broad land stays round the wheel's bearing.
-    ⚠️ **THE WHEEL CANNOT STAND STILL.** The sim's exit swings about the pivot (`bbMuzzleLocal`), so the place
-    square over the shot is on a circle 5.03 in out: 4.3 in of travel from 30° to 80° (NECTAR 4.9). Left at the
-    best one place, the squeeze runs from 0.17 to 0.66 in. An S, under a still wheel and up again, needs about
-    1.6 in between the feed's axis and the release at 60° and 0.9 at 80°; the sim has 0.34 and 0.04.
-    ⚠️ **THE GUIDE IS ROUND ABOUT THE PIVOT, NOT THE WHEEL, AND DOES NOT MOVE** (`bbNose`, on the axle node): up
-    the front of the feed and over. The feed comes straight up and the exit is the sim's, so an arc about the
-    wheel would touch the element for 4° to 13° and be right at one tilt. This one keeps the pinch, and the
-    surface square to the shot, at every tilt.
+  - **Topspin** (redrawn 2026-12-27; owner: "it does not typically have a floating flywheel"): a wheel fixed high over
+    the element in two tall plates that stand on the turntable, both motors behind the feed. The element comes straight up
+    in front of a wall, a printed ramp (`bbRamp`) bends it forward under the wheel, and the last of the guide is a shoe on two arms on
+    the wheel's shaft (`shoe`), which is all that moves. The layout is that of
+    [Talos 25070's underhand launcher](https://cad.onshape.com/documents/965b8384dc27bc27ebb5c92d).
+    ⚠️ **THE WHEEL STANDS STILL BECAUSE THE SIM'S EXIT GOES ROUND IT** (`bbTopMuzzle`, `bbTopWheelAt`). While the exit was the
+    backspin head's, the wheel had to swing 4.3 in to stay over the shot, and every drawing of that was a floating wheel.
+    ⚠️ Its travel is 50° to 80° (`SANDBOX_TOPSPIN_HOOD`): flatter, the shoe is down in the element's way; and the ramp ends at
+    61° (`BB_RAMP.top`) with the shoe's tail lapping it, so there is no gap at 80°.
   - **Flat, labelled "No spin"**: the backspin layout with a wide drum for a wheel and THREE COUNTER
     ROLLERS for a hood (`bbCounterRollers`). Their near faces lie on `hoodR`, where a plain hood's sheet is,
     and they turn against the wheel, which takes the spin off. Two rails that stand still (`bbRailOutline`) carry
@@ -2002,7 +2040,7 @@ newest-first — it is never ranked, which is what keeps the two eras from meeti
     three is turned by a thin crossed one from the wheel's shaft, beside the far arm, also inside. Its drawn width is the
     same whatever travel the robot has, 75° at the most from first edge to last.
   - Each costs within 8 % of the standard head on Low. ⚠️ Every `framePart` key in there names the shot.
-  - **Outside the sim's head cylinder**: a topspin wheel below a 45° hood (1.04 in over the top at 30°, 1.57 at 20°).
+  - **Outside the sim's head cylinder**: the top of a topspin wheel.
 - **AN ELEMENT IN FLIGHT TURNS BY ITS LAUNCHER** (`renderElements.ts` `launchSpin`): backspin backwards,
   topspin forwards, no spin hardly at all, a dumper's not at all. The standard head is a backspin head. The
   rate comes off the launch speed and `state.spin`, drawn at a fifth so 60 frames a second read the right
@@ -2975,6 +3013,14 @@ edge + the launcher + a Box Tube, rounded to 0.01 for the reason `massLimits` do
 | second turret of a double | +3.5 | | swerve | 15.5 |
 | dumper | 3.5 | | butterfly | 17.0 |
 | Box Tube (OFFSET kit ~475 g + claw) | 1.5 | | | |
+| one turret or fixed shooter for both elements (`BB_MASS_TWO_SIZE`) | +3.0 | | | |
+
+⚠️ **ONE SHOOTER FOR BOTH ELEMENTS PAYS FOR IT** (owner, 2026-12-27: "doing nectar+pollen intake and then doing single turret
+is just absolutely better than doing double turret cuz we let users just do that with no penalty"). A double fires both
+exits on one beat, so two and two leave in 0.08 s for 0.23: that is all it gains, and it was 3.5 lb for it. At 3 lb a
+single for both is 8 against 8.5, on a smaller deck. A dumper throws both from one bucket and pays nothing.
+`bbTwoSizeMass` is the one place that says who pays; the builder shows it on the feed card and the Mass dial. A stored
+robot under its new floor loads at the floor.
 
 Resulting floors: mecanum one sweeper one turret **18.00**
 (the calibration point, asserted EXACTLY), xdrive 18.00, tank 19.50, swerve 22.00, butterfly
@@ -3357,6 +3403,20 @@ positions.
   in it (both axes), and the mouths `bbImportMouths` resolves (placed span, roller line), not the
   whole edge of a symmetric box.
 
+⚠️ **EVERY STANDARD ROBOT IS A LEGAL SIZE, AND `legal.ts` IS THE ONE PLACE THAT SAYS SO** (`SIM_PATCH` 26; owner,
+2026-12-28: "There are still robots that are illegal"). Nothing had asked R102 of the length and width: over half the
+builder's range started past 18 in, the worst at 27.3, and R105's budget left out side rollers, a lowered ramp and the
+claw. `bbSizeOver` is inches over, per axis: `bbStartBox` (intake folded, or bolted on and out) against 18 × 18, and `bbFullBox`
+(everything out at once, a turret's swing too) against 18 × 24 either way round.
+- `bbFitBuild` cuts the chassis on the dial's grid until it is legal, launcher and Box Tube where they are if it can. Then a
+  shorter reach (`sloped`), then one front mouth (`coerce.ts`): side rollers at both ends with a double or a NECTAR head. `bbSizeLimits` stops the dials there. A stored robot loads trimmed.
+- ⚠️ **HEIGHT IS COERCED BEFORE THE SIZE**: how far an intake folds in goes with the deck over it. `keyOf` (`deck.ts`) has to name
+  every field the fold reads, or two builds share one answer.
+- ⚠️ **THE LEGAL SIZES HAVE HOLES** (11 and 12 in, not 11.5), so the builder's dial steps over them (`setSize`).
+- `proud` is how far the drawing stands past the solid, measured on 1,040 robots. The physics does not read it. Lane LEGAL
+  measures drawn vertices: redraw an intake and it says so.
+- A SANDBOX robot answers to R105 alone. An import is its CAD. R503 (8 motors, 8 servos) is not checked: no build says how many it has.
+
 **THE CHASSIS GOES TO 18 × 18** (owner, 2026-09-24: "why is max width/length 17 not 18?").
 `BB_MAX_LENGTH`/`BB_MAX_WIDTH` are `ROBOT_MAX_SIZE` (R102's cube); the 17 was a "working inch"
 no rule asks for. And length was never reaching even that: `src/sim/spawn.ts` sized a BIOBUZZ
@@ -3517,12 +3577,55 @@ NECTAR at a POLLEN-only mouth count as four. `ControlGeometry.takes` (shared, op
 DECODE and Chain Reaction) narrows the carve-out to what the intake will take; BIOBUZZ sets it from
 `SIM_PATCH` 13.
 
+⚠️ **A BRIEF PUSH OF THE OPPONENT'S NECTAR IS BULLDOZING, NOT CONTROL** (owner ruling 2026-12-27,
+`SIM_PATCH` 25, `bbPlow`): "pushing nectar briefly without excessive velocity is not considered control
+and is just considered bulldozing/plowing. this is not a penalty." The herd test was built to count a
+pile for G407, and calls a push after 0.45 s. Measured on patch 24, one NECTAR in front of the default robot:
+
+| | patch 24 | now |
+|---|---|---|
+| full stick straight through it, 0.9 s | WARNING (in 3D the YELLOW too, 3 s later) | nothing |
+| pushed 1 s, then driven away from | WARNING, and 3 s after it the YELLOW with nothing touching it | nothing |
+| bumped along inside your own GARDEN, where it was already | WARNING and YELLOW | nothing |
+
+⚠️ **THE 3 S AND THE 140 IN/S ARE OURS, NOT THE MANUAL'S** (read 2026-12-28: manual TU15 and the Q&A, which
+is public at game-qa.firstinspires.org). What the manual gives is intent: "bulldozing" is "(inadvertent contact
+with a SCORING ELEMENT while in the path of the ROBOT moving about the FIELD)" and is not CONTROL, while a push
+"to a desired location or in a preferred direction (i.e., herding)" is. QA4: "There is no MOMENTARY exception for
+G408". QA49: "Teams should be careful to ensure they do not herd SCORING ELEMENTS, as this is considered
+CONTROL". Neither gives a length or a speed. The owner's aim is fewer penalties ("i dont want too many
+pens happening", 2026-12-28) and left the numbers to us. The sim cannot see intent, so it reads it off how long, how fast and where to.
+
+A loose one is CONTROL when the push lasts `BB_PLOW_S` (3 s, MOMENTARY's number), when separate pushes
+of the same NECTAR add up to that (the sum drains at a tenth of real time, so tapping is no way round), when
+the robot shoves it past `BB_PLOW_SPEED` (140 in/s at the contact), or when the push takes it into the
+pusher's own GARDEN or HIVE. A long push is a WARNING at 3 s, and the
+YELLOW only if it goes on for 3 s more, is done again, or takes it into the pusher's own GARDEN or HIVE (2026-12-28: both
+used to land on one tick, so the driver was never warned first).
+Held, and riding on the frame, are CONTROL from the first tick, as before.
+
+- **140 is past normal driving on purpose**: the default robot shoves at up to 86 in/s and the fastest
+  build at 123, so only a sandbox robot or one being rammed reaches it. Crossing the field takes about 2 s,
+  so a full-length shove that scores for nobody draws nothing. Both numbers are the owner's to move.
+- **Pinning one on a wall is still pushing it** while the robot drives at it. The herd test has to have
+  called the push for long enough first: after a shove of about half a second its hold drains against the
+  wall, and the pin draws nothing.
+- **Forced** (G204, `rammed`): while an opponent shoves the robot into the NECTAR and it is not driving there
+  itself, the push clocks stand still and nothing bills, however long it lasts. It ends when the robot drives at
+  the NECTAR, or one touch from an opponent would excuse a delivery to its own GARDEN. The first version stopped
+  excusing at 3 s, and a robot with no stick at all, rammed the length of the field, drew the WARNING and the YELLOW.
+- **Known gaps:** the clocks are per robot and per NECTAR, so pushing five of them 2 s each draws nothing, and two
+  partners get 3 s each on the same one. Knocking one out of the opponent's GARDEN is a brief push like any other.
+- **It only ever excuses.** `bbPlow` reads the herd test's own ids, so a push that was free is still free.
+- **G407 has the same two faults and was left alone**: it calls a pile after 0.45 s, and its hold outlives the
+  contact. The bots' `controlGuard` still slows for a NECTAR it could now drive through.
+
 **G407's MAJOR stays per instance.** TU07's Table 10-6 expands the G407 row ("VERBAL WARNING. MAJOR
 FOUL and YELLOW CARD per MATCH, if STRATEGIC") without capping the MAJOR; the cap ("Only 1 MAJOR FOUL
 ... in a single MATCH") belongs to a different row, "MAJOR FOUL per MATCH". With §10.6's "Unless
 otherwise noted, all penalties are assigned for each instance", per instance is the reading, and it
 is the owner's 2026-09-22 ruling. Manual text re-read 2026-11-02 from the TU07 HTML manual; the Q&A
-answers cited above (QA4, QA23, QA34) sit behind a coach login and were not re-read.
+answers cited above (QA4, QA23, QA34) were re-read 2026-12-28 and are as cited.
 
 **THE AI: `controlGuard` (`ai/policy.ts`).** Before it, bot 2v2 matches under these rules voided an
 alliance's score with a RED in 10 of 48 2D alliance-matches (8 seeds a tier); every red was a bot's

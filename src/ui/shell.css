@@ -6587,8 +6587,7 @@ button.bb-cell:where(:not(:disabled)):active {
 /* TAKEN and FRAME read the same way, because they are the same fact: something else owns this
    piece of chassis. A dashed edge and muted ink, NOT an opacity fade: a faded cell dims the
    mechanism glyph it carries, and a fade reads as "not working" rather than "someone else's".
-   The reason is a `.ds-hint` line under the map (a disabled button cannot take focus, so its
-   `title` alone reaches neither a keyboard nor a phone). `.chassis-sw` locks the same way. */
+   Nothing is written under the map: a greyed cell speaks for itself. `.chassis-sw` locks the same way. */
 .bb-cell:disabled,
 .bb-cell.dead {
   cursor: default;
@@ -8134,7 +8133,7 @@ body:has(.ds-queuebar:not(.over)) .fr-toasts:not(.in-match) {
   white-space: nowrap;
 }
 /* THE TUTORIAL'S CARD IS IN THAT ROW, so the chip goes under it: over it, a tap meant for the card opened
-   the queue and ended the lesson. Each top is the card's own (tutorial.css, phone.css) + its height + 8:
+   the queue and ended the lesson. Each top is the card's own (tutorial.css, phone-match.css) + its height + 8:
    the card is 150px, and the touch bar 100 (112 held upright, where the hint takes a third line). */
 body:has(.ds-tut) .ds-queuechip {
   top: calc(var(--ds-s-7) + var(--ds-s-5) + 150px + var(--ds-s-2));
@@ -12457,6 +12456,30 @@ button.ds-toast-main:disabled {
   border-top: 1px solid var(--ds-line);
   font-weight: 700;
 }
+/* RANKED DECAY (`src/rankedDecay.ts`): the points off a rating, when yours starts, and the rule under the
+   board. The rating column holds both numbers */
+.rb-table.elo .sc {
+  width: 132px;
+}
+.rb-lost {
+  margin-right: var(--ds-s-2);
+  color: var(--ds-mut);
+  font-size: var(--ds-t-xs);
+  font-weight: 400;
+}
+.rb-decay {
+  flex: none;
+  color: var(--ds-mut);
+  font-size: var(--ds-t-xs);
+  font-weight: 400;
+}
+.rb-foot .rb-decay {
+  margin-left: var(--ds-s-2);
+}
+.rb-rule {
+  padding: var(--ds-s-3) var(--ds-s-4);
+  border-top: 1px solid var(--ds-line);
+}
 /* LATEST RECORDS, beside the board or under it */
 .rb-latest > summary {
   list-style: none;
@@ -12644,6 +12667,15 @@ button.ds-toast-main:disabled {
   }
   .rb-table .sc {
     width: 72px;
+  }
+  .rb-table.elo .sc {
+    width: 104px;
+  }
+  /* no room for both on one line: when decay starts goes under your name, inside the row's 36px */
+  .rb-table .lb-you .lb-drivers {
+    flex-wrap: wrap;
+    row-gap: 0;
+    line-height: var(--ds-lh-tight);
   }
   .rb-table .rb-games {
     width: 56px;

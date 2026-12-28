@@ -49,7 +49,7 @@ import { startPollLoop } from '../src/ui/pollLoop';
 import { HOLD_MAX_MS } from '../src/ui/screenFade';
 import { matchViewOf, matchViews } from '../src/ui/matchView';
 import { setSetupPending, setupPending } from '../src/ui/phoneSetupStore';
-import { inAppBrowser, isCrawler, mustSave, openWithoutSaving, touchOs, turnFor } from '../src/ui/device';
+import { isCrawler, mustSave, openWithoutSaving, savedApp, touchOs, turnFor, wrongBrowser } from '../src/ui/device';
 import { updatePenalties } from '../src/sim/penalties';
 import { aimSolution, robotInLaunchZone, updateRobot, wheelLocals } from '../src/sim/robot';
 import { autoFireOn, autoIntakeOn } from '../src/sim/assists';
@@ -430,6 +430,7 @@ import {
   strongestCue,
   type PenaltyCue,
 } from '../src/penaltyFeed';
+import { FOUL_TOAST_MS, TOAST_MS, ToastFeed } from '../src/toastFeed';
 import { bbAwardFoul } from '../src/games/biobuzz/penalties';
 import { EMPTY_ACTIVITY, averageMatch, playtimeLong, playtimeText } from '../src/playtime';
 import { routeTarget } from '../server/routing';
@@ -493,6 +494,10 @@ import {
   IDLE_RD_CAP, RD_MAX, RD_FLOOR_START, RATING_RULES, RULE_SETS, RULES_PLAIN_0925, RULES_TEAM_0927,
   RULES_TEAM_1003, TEAM_0927_FROM, ruleSetAt,
 } from '../server/ranked';
+import {
+  boardRating, decayAfterMatch, decays, decaySkip, decayTo, freshDecay, DECAY_FLOOR, DECAY_MAX,
+  PROTECT_DAYS_MAX, SAME_OPPONENT_DAYS, WIN_BACK_PER_MATCH, type DecayState,
+} from '../src/rankedDecay';
 import { isReportReason, REPORT_REASONS } from '../src/report';
 import {
   NOTICE_KINDS, NOTICE_MESSAGE_MAX, cleanMessage, durationWords, filedStatus, filedWhat, noticeView,
@@ -19647,7 +19652,7 @@ const recordDrive: CommandSource = (tick) => {
       app.includes("create={!!roomCreate && !pendingAutoJoin && !resumedRoom}") &&
       /if \(!create \|\| config\.kind !== 'versus' \|\| autoJoin \|\| resume \|\| createdRef\.current \|\| serverRooms3 === null\) return;\s*createdRef\.current = true;\s*createRoom\(\);/.test(lobby));
   check('rooms: Play’s New room creates a Private room at once, and the New room dialog is gone',
-    /onCustomRoom=\{\(\) =>\s*guardStart\(\(\) => \{\s*setRoomCreate\(\{ listed: false \}\);\s*navigate\('lobby'\);/.test(app) &&
+    /onCustomRoom: \(\) =>\s*guardStart\(\(\) => \{\s*setRoomCreate\(\{ listed: false \}\);\s*navigate\('lobby'\);/.test(app) &&
       !app.includes('<OverlayDialog title="New room"') && !app.includes('roomChoice'));
   check('rooms: the room’s title follows its visibility, and a duo record keeps its own',
     rules.roomTitle(false, false) === 'Private room' && rules.roomTitle(false, true) === 'Public room' && rules.roomTitle(true, true) === 'Duo record' &&
@@ -20465,24 +20470,24 @@ const recordDrive: CommandSource = (tick) => {
     shellScreens.every((s) => crumbsFor(s, 'career', 'x').every((c) => !c.to || !['game', 'lobby', 'record', 'duorecord', 'matchmaking', 'replay', 'lan', 'compmatch'].includes(c.to.screen))));
   const shell = readFileSync('src/ui/AppShell.tsx', 'utf8').replace(/\r\n/g, '\n');
   const appSrc = readFileSync('src/ui/App.tsx', 'utf8').replace(/\r\n/g, '\n');
-  check('crumbs: the bar has no Back button, so nothing left of the trail depends on the screen', !shell.includes('ds-bar-back') && !shell.includes('onBack'));
+  check('crumbs: the bar has no Back button, so nothing left of the trail depends on the screen', !shell.includes('ds-bar-back') && !/<button[^>]*onBack/.test(shell));
   check('crumbs: App no longer carries its own back rules; the trail is the one table', !appSrc.includes("screen === 'matchsetup' || screen === 'rooms'") && appSrc.includes("crumbsFor(popup ? 'modes' : screen, route.sub, route.username)"));
   // THE PLAY PAGE'S POPUPS AND THE MULTIPLAYER ORDER (owner, 2026-10-24)
   const ms = readFileSync('src/ui/ModeSelect.tsx', 'utf8').replace(/\r\n/g, '\n');
-  const multiHead = ms.indexOf('<h2 className="ds-panel-title">Multiplayer</h2>');
-  const multi = ms.slice(multiHead, ms.indexOf('</section>', multiHead));
-  const at = ['Ranked', "'Duo record'", "'New room'", "'Browse rooms'", "'Competitions'", "'LAN'"].map((l) => multi.indexOf(l));
+  // one table for the desktop's tiles and a phone's lobby and Modes (2026-12-26)
+  const pm = readFileSync('src/ui/playModes.ts', 'utf8').replace(/\r\n/g, '\n');
+  const at = ['Ranked', 'Duo record', 'New room', 'Browse rooms', 'Competitions', 'LAN'].map((l) => pm.indexOf(`label: '${l}'`));
   check('play: Multiplayer reads Ranked, Duo record, New room, Browse rooms, Competitions, LAN',
-    multiHead > 0 && at.every((i, k) => i > 0 && (k === 0 || i > at[k - 1])) && !ms.includes('Find match'), at.join());
+    ms.indexOf('{tiles(false)}') > ms.indexOf('>Multiplayer</h2>') && at.every((i, k) => i > 0 && (k === 0 || i > at[k - 1])) && !ms.includes('Find match'), at.join());
   // EVERY MODE ON SCREEN (owner, 2026-11-01: the old column was "VERY, VERY awkward to navigate"): no
   // list that replaces the column, no Back, and the two setup cards in a popup instead of over the modes
   check('play: every mode is on Play at once, with no Solo / Multiplayer list that replaces the column',
     !ms.includes('setSide') && !ms.includes('← Back') && !ms.includes('<SoloSetup') &&
-      ["'Solo practice'", "'Free drive'", "'Solo record'", 'Ranked', "'New room'", "'Browse rooms'"].every((l) => ms.includes(l)));
+      ms.includes('{tiles(true)}') && ms.includes('{tiles(false)}') && ['Solo practice', 'Free drive', 'Solo record', 'Ranked', 'New room', 'Browse rooms'].every((l) => pm.includes(`label: '${l}'`)));
   check('play: the Setup popup opens on Match setup from the Solo group, and Fix start position opens it there too',
-    ms.includes('onClick={onSetup}') && appSrc.includes("onSetup={() => setSetupTab('match')}") &&
+    ms.includes('onClick={onSetup}') && appSrc.includes("onSetup: () => setSetupTab('match'),") &&
       /<OverlayDialog title="Setup"[\s\S]{0,300}?part=\{setupTab\} onPart=\{setSetupTab\}/.test(appSrc) &&
-      /setBadStart\(false\);\s*setSetupTab\('match'\);\s*navigate\('modes'\)/.test(appSrc));
+      /setBadStart\(false\);\s*setSetupTab\('match'\);\s*navigate\(playHome\)/.test(appSrc));
   // THE ROBOT (owner, 2026-11-01: "The robot configure menu feels like it should be in configure and i
   // should NOT have to scroll an extreme amount in thr play menu to get to 'new robot'")
   {
@@ -20501,7 +20506,7 @@ const recordDrive: CommandSource = (tick) => {
       cfgSrc.includes("export const CONFIGURE_SECTIONS = ['robot', ") && !cfgSrc.includes("if (section === 'robot') {") && cfgSrc.includes("section === 'robot' && <Menu") &&
         appSrc.includes("configure[1] ?? 'robot'") && appSrc.includes("isConfigureSection(route.sub) ? route.sub : 'robot'"));
     check('configure: the builder has its own way back to Play, beside the bar’s sections',
-      appSrc.includes("onPlay={() => navigate('modes')}") && /onPlay && \(\s*<button className="ds-btn primary small ds-hero-play" onClick=\{onPlay\}>/.test(menuSrc));
+      appSrc.includes("const playHome: Screen = phonePages ? 'home' : 'modes';") && appSrc.includes('onPlay={() => navigate(playHome)}') && /onPlay && \(\s*<button className="ds-btn primary small ds-hero-play" onClick=\{onPlay\}>/.test(menuSrc));
     // THE SECTIONS IN THE BAR (2026-11-01; the owner left the call to analysis): Play, Configure,
     // Records on every screen but Home, a second row of the bar up to 1024px
     const shellSrc = readFileSync('src/ui/AppShell.tsx', 'utf8').replace(/\r\n/g, '\n');
@@ -20557,7 +20562,7 @@ const recordDrive: CommandSource = (tick) => {
       css.includes('grid-template-columns: minmax(0, 1fr) min(440px, max(38vw, 344px));') &&
         /@media \(max-width: 300px\) \{\n  \.ds-play-tiles \{\n    grid-template-columns: minmax\(0, 1fr\);/.test(css));
     check('nav: a finished match goes back to Play, not Home (a test drive and a competition match keep their own)',
-      /navigate\('competitions', \{ sub: `\$\{comp\}\/matches` \}\);\s*return;\s*\}[\s\S]{0,400}?navigate\('modes'\);\s*\};/.test(appSrc));
+      /navigate\('competitions', \{ sub: `\$\{comp\}\/matches` \}\);\s*return;\s*\}[\s\S]{0,400}?navigate\(playHome\);\s*\};/.test(appSrc));
     check('builder: an edit of a saved robot offers Save changes (in place) beside Save as new',
       /const editingSaved = new Map<string, number>\(\);/.test(menuSrc) &&
         /savedRobots: savedRobots\.map\(\(r, j\) => \(j === editIdx \? \{ \.\.\.spec \} : r\)\)/.test(menuSrc) &&
@@ -20686,7 +20691,8 @@ const recordDrive: CommandSource = (tick) => {
   const popups = /const POPUPS[^=]*= \{([^}]*)\}/.exec(appSrc)?.[1] ?? '';
   check('play: every Play list entry that was a page is a popup over Play, and Play stays mounted under it',
     ['matchmaking', 'duorecord', 'lobby', 'rooms', 'competitions', 'lan', 'record'].every((k) => popups.includes(`${k}:`)) &&
-      appSrc.includes("{(screen === 'modes' || popup) && (\n        <ModeSelect") &&
+      appSrc.includes("{(screen === 'modes' || popup) && !phonePages && <ModeSelect {...playProps} />}") &&
+      appSrc.includes("const phoneLobby = phonePages && (screen === 'home' || !!popup);") &&
       !/if \((lanOn && )?screen === '(lobby|duorecord|record|lan|matchmaking)'\)/.test(appSrc));
   // a popup can be a joined room or the strategy window: no shell backdrop may land on it
   check('play: the gates, the claim and notice dialogs and the announcements all wait for a popup',
@@ -22360,6 +22366,64 @@ const recordDrive: CommandSource = (tick) => {
       chargedForParticipation('afk', '1v1') && chargedForParticipation('afk', '2v2'),
     );
   }
+}
+
+// ---- ranked decay (`src/rankedDecay.ts`): pure; the SQL half is held to it in dbtest ------
+{
+  const DAY = 86_400_000;
+  const near = (a: number, b: number): boolean => Math.abs(a - b) < 1e-6;
+  const play = (s: DecayState, r: number, day: number, counts = true): DecayState =>
+    decayAfterMatch(s, r, r, day * DAY, counts);
+
+  const one = play(freshDecay(0), 1600, 0);
+  check('decay: one match protects a week', boardRating(one, 1600, 7 * DAY) === 1600);
+  check('decay: day 8 costs 1% of what is above the floor', boardRating(one, 1600, 8 * DAY) === 1596,
+    `${boardRating(one, 1600, 8 * DAY)}`);
+
+  let many = freshDecay(0);
+  for (let i = 0; i < 40; i++) many = play(many, 1600, 0);
+  check('decay: 40 matches in a day bank three weeks and no more', many.protectedUntil === PROTECT_DAYS_MAX * DAY);
+
+  let weekly = freshDecay(0);
+  let worst = 1700;
+  for (let d = 0; d <= 364; d += 7) {
+    worst = Math.min(worst, boardRating(weekly, 1700, d * DAY));
+    weekly = play(weekly, 1700, d);
+  }
+  check('decay: a counting match a week never loses a point, for a year', worst === 1700, `${worst}`);
+
+  const top = play(freshDecay(0), 1700, 0);
+  check('decay: it stops at DECAY_MAX', near(decayTo(top, 1700, 5000 * DAY).points, DECAY_MAX));
+  check('decay: it never goes under the floor',
+    boardRating(play(freshDecay(0), 1210, 0), 1210, 5000 * DAY) === DECAY_FLOOR);
+  check('decay: a rating under the floor never decays',
+    boardRating(play(freshDecay(0), 1100, 0), 1100, 5000 * DAY) === 1100);
+
+  let back = top;
+  let n = 0;
+  while (decayTo(back, 1700, 5000 * DAY).points > 0 && n < 50) {
+    back = play(back, 1700, 5000);
+    n++;
+  }
+  check('decay: the worst case is won back in 5 matches', n === 5 && n === DECAY_MAX / WIN_BACK_PER_MATCH, `${n}`);
+
+  const once = decayTo(top, 1700, 60 * DAY);
+  let steps = top;
+  for (let d = 1; d <= 60; d++) steps = decayTo(steps, 1700, d * DAY);
+  check('decay: reading it every day gives the answer reading it once does', near(once.points, steps.points));
+  check('decay: a clock that goes backwards changes nothing', decayTo(once, 1700, 10 * DAY).points === once.points);
+
+  check('decay: a private match never counts', decaySkip(true, null, 0) === 'private');
+  check('decay: the same opponent does not count again inside the window',
+    decaySkip(false, 0, (SAME_OPPONENT_DAYS - 1) * DAY) === 'repeat');
+  check('decay: ...and does once it has passed', decaySkip(false, 0, SAME_OPPONENT_DAYS * DAY) === null);
+  const same = play(top, 1700, 40, false);
+  check('decay: a match that does not count neither protects nor wins back',
+    same.points === decayTo(top, 1700, 40 * DAY).points && same.protectedUntil === top.protectedUntil);
+  check('decay: a loss never pushes the board rating under the floor',
+    boardRating(decayAfterMatch(decayTo(top, 1700, 60 * DAY), 1700, 1205, 60 * DAY, false), 1205, 60 * DAY) >= DECAY_FLOOR);
+  check('decay: only BIOBUZZ 1v1 decays', decays('biobuzz', '1v1') && !decays('biobuzz', '2v2') &&
+    !decays('decode', '1v1') && !decays(undefined, '1v1') && !decays('chain', '1v1'));
 }
 
 // ---- ranked results: server broadcasts eloResult, re-keyed to robot ids ------
@@ -27692,6 +27756,50 @@ const dumperSetup = (): RobotSetup => {
   );
 }
 
+/* ---- the event log under a foul storm (`src/toastFeed.ts`) ------------------ */
+{
+  const w = createWorld('match', 0x9004, [
+    { id: 0, alliance: 'red', spec: coerceSpec({ ...DEFAULT_SPEC, teamNumber: 4239 }, DEFAULT_SPEC, 'decode'), assists: { ...DEFAULT_ASSISTS }, startIndex: 0 },
+  ]);
+  // DECODE and Chain Reaction bill through `awardFoul`, BIOBUZZ through `bbAwardFoul`
+  awardFoul(w, 'red', 'minor', 'G408 over-possession');
+  awardFoul(w, 'red', 'minor', 'G408 over-possession');
+  awardFoul(w, 'red', 'minor', 'G408 over-possession (continuing)');
+  const decode = w.events.splice(0);
+  awardFoul(w, 'blue', 'major', 'G06 contact in the opponent’s section');
+  bbAwardFoul(w, 'blue', 'major', 'G421 PINNING an opponent for more than 3 s');
+  bbAwardFoul(w, 'blue', 'warning', 'G407 CONTROL of 5+ elements');
+  const theirs = w.events.splice(0);
+  awardCard(w, w.robots[0], 'G408 excessive control');
+  const card = w.events.splice(0)[0];
+
+  const f = new ToastFeed();
+  for (const e of ['GATE OPEN', ...theirs, ...decode, 'LEAVE +3']) f.push(e, 'red', 1000);
+  const shown = f.shown(1000);
+  check(
+    'foul log: one sanction line, the rest of the room to other events, newest first',
+    shown.length === 3 && !!shown[0].foul && !shown[1].foul && shown[1].text === 'LEAVE +3' && shown[2].text === 'GATE OPEN',
+    JSON.stringify(shown.map((t) => t.text)),
+  );
+  check('foul log: own fouls win, repeats of one rule count up with their points', shown[0].text === 'YOUR FOUL G408 ×3 · +15 BLUE', shown[0].text);
+  check('foul log: a screen reader hears no count, so a repeat is not announced', shown[0].foul!.said === 'your minor foul, G408, 5 points to blue', shown[0].foul!.said);
+  f.push(card, 'red', 1100);
+  check('foul log: your card takes the line from your foul', f.shown(1100)[0].text === 'YELLOW CARD · YOU · G408', f.shown(1100)[0].text);
+  const other = new ToastFeed();
+  for (const e of theirs) other.push(e, 'red', 0);
+  check('foul log: somebody else’s says whose, and who gets the points', other.shown(0)[0].text === 'BLUE MAJOR G421 · +20 YOU', other.shown(0)[0].text);
+  const spec = new ToastFeed();
+  spec.push(decode[0], null, 0);
+  check('foul log: a spectator has no "you"', spec.shown(0)[0].text === 'RED FOUL G408 · +5 BLUE', spec.shown(0)[0].text);
+  spec.push(decode[0], null, 3000);
+  check('foul log: a charge repeating every 3 s stays one line', spec.shown(3100)[0]?.text === 'RED FOUL G408 ×2 · +10 BLUE');
+  spec.push('GATE OPEN', null, 3000);
+  check(
+    'foul log: lines age out, sanctions later than the rest',
+    spec.shown(3000 + TOAST_MS).length === 1 && spec.shown(3000 + FOUL_TOAST_MS).length === 0,
+  );
+}
+
 /* ---- the replay's own event log, with WHEN ---------------------------------
    `ReplayPlayer.log` is what the viewer's penalty timeline is built from. It stamps each line
    with the tick AND the phase clock inside `stepOnce`, because the alternative is the viewer
@@ -32014,12 +32122,12 @@ const dumperSetup = (): RobotSetup => {
 
   // bound the scan to the Watch live tile ITSELF — a lazy [\s\S]*? walks straight past it into
   // the next section and is then satisfied by the LAN gate below, which cannot fail
-  const watchTile = modes.match(/entry\('Browse rooms', onBrowse, \{[\s\S]{0,1200}?\}\)\}/);
+  const watchTile = modes.match(/const noteFor = [\s\S]{0,1200}?: null;/);
   check('discord activity: the Browse rooms tile (which absorbed Watch live) is still found (the checks below are anchored on it)', !!watchTile);
   check(
     '⚠️ discord activity: Browse rooms says this activity’s lobbies are not listed, and names the code that reaches one',
     !!watchTile &&
-      /note: inActivity\s*\?/.test(watchTile[0]) &&
+      /m\.id === 'rooms' && inActivity\s*\?/.test(watchTile[0]) &&
       /aren’t listed/.test(watchTile[0]) &&
       /code \$\{activityCode\}/.test(watchTile[0]),
     'the live list admits ranked and record rooms only, so the group’s own match is never in it',
@@ -32032,7 +32140,7 @@ const dumperSetup = (): RobotSetup => {
 
   check(
     '⚠️ discord activity: the LAN tileset is not rendered in the embed',
-    /\{lanOn && !inActivity && entry\('LAN'/.test(modes),
+    /const lan = useLanEnabled\(\) && !inDiscordActivity\(\);[\s\S]*?lan && \{ id: 'lan'/.test(readFileSync('src/ui/playModes.ts', 'utf8')),
     'hosting needs an account the embed cannot get, and "same network" is not what a voice channel is',
   );
   check(
@@ -33914,7 +34022,7 @@ const dumperSetup = (): RobotSetup => {
       /const update = \(next: GameSettings\): void =>\s*commit\(importerOn \? next : keepImportActive\(settingsRef\.current, shownRef\.current, next\)\);/.test(app));
   check('importer gate/client: every screen is handed `shown` (the editor alone gets the stored copy, and it renders only where they are the same)',
     (app.match(/settings=\{settings\}/g) ?? []).length === 1 && /<ImportEditor\s+key=\{`[^`]*`\}\s+settings=\{settings\}/.test(app) &&
-      /<Account settings=\{shown\} onChange=\{update\} onReset=\{commit\}/.test(app) && /<ModeSelect\s+settings=\{shown\}/.test(app));
+      /<Account settings=\{shown\} onChange=\{update\} onReset=\{commit\}/.test(app) && /const playProps: PlayProps = \{\s+settings: shown,/.test(app));
   check('importer gate/client: `switchGame` runs on the stored copy only (the projection never reaches an archived loadout)',
     !/switchGame\(shown/.test(app) && /update\(switchGame\(settings, g\)\)/.test(app) && /const ns = switchGame\(cur, s\.game\)/.test(app) &&
       /const s = settingsRef\.current;\n    if \(s\.game === g\) return;\n    const next = switchGame\(s, g\);/.test(app));
@@ -34854,7 +34962,7 @@ function impWorld(g: GameId | 'bb3d', patches: Partial<RobotSpec>[], seed = 4242
 // carry a swerve robot, so their digests moved with it; the bb3d pins (no traction loop in 3D) did not.
 // EVERY BIOBUZZ ROW HERE AND IN THE `_PATCHn` TABLES BELOW WAS RE-RECORDED 2026-12-26 FOR `SIM_PATCH` 21: launchers and
 // the Box Tube stand whole on the deck (`src/games/biobuzz/deck.ts`), and that rule has no gate. DECODE's and Chain
-// Reaction's did not move.
+// Reaction's did not move. Again 2026-12-27 for `SIM_PATCH` 22, no gate either: the lip, the two-size head and the folded start.
 const IMP_STANDARD_PINS: Record<string, string> = {
   'decode auto': 'rr=2293 1318016677:716370217 122560760:3618211797 910756242:3042618166',
   'decode teleop': 'rr=2385 2830526011:2226150112 1035015855:1004815490 2338123926:2164772925',
@@ -34862,8 +34970,11 @@ const IMP_STANDARD_PINS: Record<string, string> = {
   'chain teleop': 'rr=1281 2256841879:3095239556 3284001669:73183289 1872871630:404922659',
   'biobuzz auto': 'rr=1006 1482377169:2970771754 2857890833:512601212 728375077:4114071913',
   'biobuzz teleop': 'rr=1006 2220075045:3375635144 13643033:203494517 2982694781:3095494478',
-  'bb3d auto': 'rr=654 999621431:3888180145 874346964:3491993173',
-  'bb3d teleop': 'rr=654 2720916475:1466837957 3579239176:3383068796',
+  // (2026-12-28, `SIM_PATCH` 24, no gate: the four fit 18 in with their intakes out, so those are bolted on and this is the
+  // held-down run below. With every intake folding again they are the pins they had: rr=654 999621431:3888180145
+  // 874346964:3491993173 and rr=654 2720916475:1466837957 3579239176:3383068796. The 2D rows did not move)
+  'bb3d auto': 'rr=621 4157164654:1604096379 3330888389:523048745',
+  'bb3d teleop': 'rr=621 3911265362:3120265146 757216137:4208775122',
 };
 // The bb3d rows re-pinned 2026-12-26 for `SIM_PATCH` 20: robots start with the intake folded and lift it on a full
 // hopper, so they meet each other 3 in later. It has no gate; with the intakes held down they land here.
@@ -34922,7 +35033,7 @@ function impStandardRun(g: GameId | 'bb3d', phase: 'auto' | 'teleop', patch?: nu
   const { w, step: st } = impWorld(g, specs);
   // a replay recorded under an older `SIM_PATCH` — hashed WITHOUT the field, so the pin is the world's
   if (patch !== undefined) stampReplayRules(w, [], patch);
-  if (patch !== undefined && g === 'bb3d') intakeStaysDown(w); // patch 20 has no gate: its pins are the held-down run
+  if (patch !== undefined && (g === 'bb3d' || g === 'biobuzz')) intakeStaysDown(w); // patches 20 and 23 (2D) have no gate: these pins are the held-down run
   w.match.phase = phase;
   w.match.phaseTimeLeft = phase === 'auto' ? 30 : 25;
   const out: string[] = [];
@@ -35616,7 +35727,7 @@ function impPlayCheck(g: GameId): void {
  * the same — the game's solve squeezes both (no pin round), and the import adds nothing to it */
 {
   const press = (imported?: ImportedRobot) => {
-    const { w, step: st } = impWorld('biobuzz', [{ length: 18, width: 16, imported }], 5);
+    const { w, step: st } = impWorld('biobuzz', [{ length: 14, width: 16, imported }], 5); // (a size a standard robot can be too: R102)
     w.match.phase = 'teleop';
     w.match.phaseTimeLeft = 100;
     const half = simModuleFor('biobuzz').bounds.halfY;
@@ -35630,9 +35741,9 @@ function impPlayCheck(g: GameId): void {
     r.heading = Math.PI / 2;
     r.vel = { x: 0, y: 0 };
     for (let t = 0; t < 120; t++) st(w, SIM_DT, new Map([[0, cmd({ driveY: -1, leftDrive: -1, rightDrive: -1 })]]));
-    return polyFeature([{ x: -9, y: -8 }, { x: 9, y: -8 }, { x: 9, y: 8 }, { x: -9, y: 8 }], rot({ x: ball.pos.x - r.pos.x, y: ball.pos.y - r.pos.y }, -r.heading)).depth;
+    return polyFeature([{ x: -7, y: -8 }, { x: 7, y: -8 }, { x: 7, y: 8 }, { x: -7, y: 8 }], rot({ x: ball.pos.x - r.pos.x, y: ball.pos.y - r.pos.y }, -r.heading)).depth;
   };
-  const box: ImportedRobot = { ...IMP_NOSE, hull: [{ x: -9, y: -8 }, { x: 9, y: -8 }, { x: 9, y: 8 }, { x: -9, y: 8 }] };
+  const box: ImportedRobot = { ...IMP_NOSE, hull: [{ x: -7, y: -8 }, { x: 7, y: -8 }, { x: 7, y: 8 }, { x: -7, y: 8 }] };
   const a = press(undefined);
   const b = press(box);
   check('BIOBUZZ: an import squeezes a wall POLLEN exactly as a standard chassis of the same size does', Math.abs(a - b) < 0.05, `standard ${a.toFixed(3)}, import ${b.toFixed(3)}`);
@@ -38323,49 +38434,60 @@ function impPlayCheck(g: GameId): void {
 // `decode` re-pinned 2026-10-02 with the swerve pod-order fix (`SIM_VERSION` 5): its scene drives a swerve.
 // EVERY BIOBUZZ ROW HERE AND IN THE `_PATCHn` TABLES BELOW WAS RE-RECORDED 2026-12-26 FOR `SIM_PATCH` 21: launchers and
 // the Box Tube stand whole on the deck (`src/games/biobuzz/deck.ts`), and that rule has no gate. DECODE's and Chain
-// Reaction's did not move.
+// Reaction's did not move. Again 2026-12-27 for `SIM_PATCH` 22, no gate either: the lip, the two-size head and the folded start.
+// And again 2026-12-28 for `SIM_PATCH` 26, no gate: all four robots were over the size rules (`legal.ts`) and are trimmed.
 const L2_MECH_PINS: Record<string, string> = {
   decode: 'held=3611 2049313317:2420555697 2788731338:1198073570 1577943677:3474038497',
   chain: 'held=2913 280568408:432347152 3067491810:3978456955 2730570165:2501872899',
-  biobuzz: 'held=2267 1508862806:2853963705 3892833012:3287671532 2580878388:3369102657',
-  bb3d: 'held=864 3105378118:2315644590 3570087195:3197032505',
+  // both re-recorded 2026-12-28 for `SIM_PATCH` 23, no gate: 2D starts folded, and the 3D scene's ramp tap in its first
+  // four ticks is kept (with that tap taken out, the 3D run is bit-identical to the code before)
+  biobuzz: 'held=2287 2431857680:1615811556 2614843440:2462102758 3364165288:754041917',
+  // re-recorded again for `SIM_PATCH` 24, no gate: the intakes that fit 18 in are bolted on. With every intake folding
+  // again it is the pin it had, held=706 3769757327:3120077562 997766378:923694026. The 2D one did not move
+  bb3d: 'held=639 1893972824:69839429 1564386466:3162878482',
+};
+// `biobuzz` and `bb3d` re-pinned 2026-12-28 for `SIM_PATCH` 25 (a brief push of an opponent's NECTAR is bulldozing):
+// the worldHash halves, the physics, are unchanged. The patch-24 runs must still be the old pins.
+const L2_MECH_PINS_PATCH24 = {
+  biobuzz: 'held=2287 2431857680:3437821296 2614843440:4052611593 3364165288:2514112622',
+  bb3d: 'held=639 1893972824:69839429 1564386466:2756784514',
 };
 // `bb3d` re-pinned 2026-12-26 for `SIM_PATCH` 20 (the intake folds and lifts, and a robot starts nearer the wall its
 // back mouth faces); with the intakes held down it lands on this, as before
-const L2_MECH_PIN_PATCH19_BB3D = 'held=923 3052279169:292632059 4040996774:971038146';
+const L2_MECH_PIN_PATCH19_BB3D = 'held=733 1052289673:1980394394 4149957298:1336878284';
 // `biobuzz` and `bb3d` re-pinned 2026-12-26 for `SIM_PATCH` 18: the grip starts where the drawn wheels touch
 // an element. The patch-17 runs must still be the old pins.
 const L2_MECH_PINS_PATCH17 = {
-  biobuzz: 'held=2831 2025517322:2539773819 3351693865:2665931707 3657578898:2521682203',
-  bb3d: 'held=799 4092126734:2772095477 995003264:1194353206',
+  biobuzz: 'held=2041 927313521:1043110254 3822775472:920671631 2469527897:1712463817',
+  bb3d: 'held=670 1414305971:1231928728 2861010005:3408934882',
 };
 // `biobuzz` and `bb3d` re-pinned 2026-12-25 for `SIM_PATCH` 17: a launcher stands on the upper body. The
 // patch-16 runs must still be the old pins.
 const L2_MECH_PINS_PATCH16 = {
-  biobuzz: 'held=3049 4240088958:2972052879 2175759986:814760822 1840530908:2195587744',
-  bb3d: 'held=1154 3527554357:2522840002 1827127678:153112968',
+  biobuzz: 'held=2154 1684241533:248439107 2495900505:3249155021 2424680694:1415818051',
+  bb3d: 'held=1200 304282760:2857011470 3157445559:2555228693',
 };
 // `biobuzz` and `bb3d` re-pinned 2026-12-25 for `SIM_PATCH` 16: an intake is open at its ends to an
 // element. The patch-15 runs must still be the old pins.
 const L2_MECH_PINS_PATCH15 = {
-  biobuzz: 'held=1161 3814994075:642490296 1533613788:3664992408 1052126883:2586351944',
-  bb3d: 'held=549 1383315318:3084766255 3135388703:924929559',
+  biobuzz: 'held=338 3337098494:541484166 1347119805:686909890 2704492843:2922858088',
+  bb3d: 'held=592 2296948334:39633208 2605272734:523302461',
 };
 // `bb3d` re-pinned 2026-12-16 for `SIM_PATCH` 15 (only boxes meet the tiles; a robot's cylinder has a
 // contact skin): its scene has side rollers and turrets. The patch-14 run must still be the old pin.
-const L2_MECH_PINS_PATCH14 = { bb3d: 'held=959 2785121108:3129190268 3238085186:1686290617' };
+const L2_MECH_PINS_PATCH14 = { bb3d: 'held=795 3005541130:3094096446 2913908008:1931419331' };
 // `biobuzz` re-pinned 2026-11-01 for `SIM_PATCH` 13 (G407/G408 per TU07): only penalty state moved —
 // the worldHash halves are the same. The patch-12 run must still be the old pin.
-const L2_MECH_PINS_PATCH12 = { biobuzz: 'held=1161 3814994075:1587547914 1533613788:1573936928 1052126883:1515442665' };
+const L2_MECH_PINS_PATCH12 = { biobuzz: 'held=338 3337098494:541484166 1347119805:686909890 2704492843:2922858088' };
 // `biobuzz` re-pinned 2026-10-24 for `SIM_PATCH` 10: the double turret and the dumper are POLLEN +
 // NECTAR intakes and take the opponent's NECTAR now. The patch-9 run must still be the old pin.
-const L2_MECH_PINS_PATCH9 = { biobuzz: 'held=932 3814994075:1587547914 1533613788:1573936928 2778892792:4016952584' };
+const L2_MECH_PINS_PATCH9 = { biobuzz: 'held=338 3337098494:541484166 1347119805:686909890 2704492843:2922858088' };
 // `bb3d` re-pinned 2026-10-04 for `SIM_PATCH` 7 (the FLOWER plates over their measured outline); the
 // old pin is the patch-6 run's, checked beside it.
-const L2_MECH_PINS_PATCH6 = { bb3d: 'held=964 3630104415:2925669689 1066931028:2810625134' };
+const L2_MECH_PINS_PATCH6 = { bb3d: 'held=732 2922149625:4212424596 2566035584:1879616074' };
 // `bb3d` re-pinned 2026-10-02 for `SIM_PATCH` 3 (the 3D wall square-up inside the solve); the old
 // pin is the patch-2 run's, checked beside it — see `IMP_STANDARD_PINS_PATCH2`.
-const L2_MECH_PINS_PATCH2 = { bb3d: 'held=1150 2942219434:2767143559 1654801963:745022611' };
+const L2_MECH_PINS_PATCH2 = { bb3d: 'held=722 3362103427:3200548068 1787882600:4092782843' };
 const L2_MECH_SPECS: Record<'decode' | 'chain' | 'biobuzz', Partial<RobotSpec>[]> = {
   decode: [
     { intake: 'sloped', canSort: true },
@@ -38422,12 +38544,12 @@ function l2MechCmd(w: World, i: number, tick: number): RobotCommand {
   };
 }
 
-function l2MechRun(g: GameId | 'bb3d', ticks: number, patch?: number): string {
+function l2MechRun(g: GameId | 'bb3d', ticks: number, patch?: number, seed = 777): string {
   const key = g === 'bb3d' ? 'biobuzz' : g;
   const mod = simModuleFor(key);
   const w = mod.createWorld(
     'match',
-    777,
+    seed,
     L2_MECH_SPECS[key].map((s, i) => ({
       id: i,
       alliance: i % 2 === 0 ? 'blue' : 'red',
@@ -38439,7 +38561,7 @@ function l2MechRun(g: GameId | 'bb3d', ticks: number, patch?: number): string {
     g === 'biobuzz' ? '2d' : g === 'bb3d' ? '3d' : undefined,
   );
   if (patch !== undefined) stampReplayRules(w, [], patch);
-  if (patch !== undefined && g === 'bb3d') intakeStaysDown(w); // patch 20 has no gate: its pins are the held-down run
+  if (patch !== undefined && patch < 20 && (g === 'bb3d' || g === 'biobuzz')) intakeStaysDown(w); // patches 20 and 23 (2D) have no gate: these pins are the held-down run
   w.match.phase = 'teleop';
   w.match.phaseTimeLeft = 90;
   const out: string[] = [];
@@ -38464,6 +38586,8 @@ function l2MechRun(g: GameId | 'bb3d', ticks: number, patch?: number): string {
 {
   const got = l2MechRun('biobuzz', 900);
   check('imported mechanisms: STANDARD robots step byte-identically through every intake kind/launcher/Box Tube — biobuzz 2D (worldHash + whole-world JSON, 900 ticks)', got === L2_MECH_PINS.biobuzz, got);
+  const old24 = l2MechRun('biobuzz', 900, 24);
+  check('imported mechanisms: ...and under SIM_PATCH 24 (any push of 0.45 s was CONTROL) the biobuzz 2D run lands on the pin it had before patch 25', old24 === L2_MECH_PINS_PATCH24.biobuzz, old24);
   const old17 = l2MechRun('biobuzz', 900, 17);
   check('imported mechanisms: ...and under SIM_PATCH 17 (a grip that reached past the roller) the 2D run lands on the pin it had before patch 18', old17 === L2_MECH_PINS_PATCH17.biobuzz, old17);
   const old16 = l2MechRun('biobuzz', 900, 16);
@@ -38472,8 +38596,8 @@ function l2MechRun(g: GameId | 'bb3d', ticks: number, patch?: number): string {
   check('imported mechanisms: …and under SIM_PATCH 15 (an intake with solid sides) the 2D run lands on the pin it had before patch 16', old15 === L2_MECH_PINS_PATCH15.biobuzz, old15);
   const old9 = l2MechRun('biobuzz', 900, 9);
   check('imported mechanisms: …and under SIM_PATCH 9 (opponent NECTAR refused at the intake) the 2D run lands on the pin it had before patch 10', old9 === L2_MECH_PINS_PATCH9.biobuzz, old9);
-  // (else no robot here meets the opponent's NECTAR, and the pin above says nothing about the rule)
-  check('imported mechanisms: ...and that rule is what the 2D run turns on: under SIM_PATCH 10 it goes another way', l2MechRun('biobuzz', 900, 10) !== old9);
+  // (no robot of the pinned match meets the opponent's NECTAR since `SIM_PATCH` 26 trimmed them; in this one they do)
+  check('imported mechanisms: ...and that rule is what a 2D run turns on: under SIM_PATCH 10 it goes another way', l2MechRun('biobuzz', 900, 10, 778) !== l2MechRun('biobuzz', 900, 9, 778));
   const old12 = l2MechRun('biobuzz', 900, 12);
   check('imported mechanisms: …and under SIM_PATCH 12 (G407/G408 before TU07) the 2D run lands on the pin it had before patch 13', old12 === L2_MECH_PINS_PATCH12.biobuzz, old12);
 }
@@ -38481,6 +38605,8 @@ function l2MechRun(g: GameId | 'bb3d', ticks: number, patch?: number): string {
   await initPhysics3d();
   const got = l2MechRun('bb3d', 600);
   check('imported mechanisms: STANDARD robots step byte-identically through every intake kind/launcher/Box Tube — biobuzz 3D (worldHash + whole-world JSON, 600 ticks)', got === L2_MECH_PINS.bb3d, got);
+  const old24 = l2MechRun('bb3d', 600, 24);
+  check('imported mechanisms: ...and under SIM_PATCH 24 (any push of 0.45 s was CONTROL) the biobuzz 3D run lands on the pin it had before patch 25', old24 === L2_MECH_PINS_PATCH24.bb3d, old24);
   const old19 = l2MechRun('bb3d', 600, 19);
   check('imported mechanisms: ...and with every intake held down the 3D scene steps to the pin it had before patch 20', old19 === L2_MECH_PIN_PATCH19_BB3D, old19);
   const old17 = l2MechRun('bb3d', 600, 17);
@@ -40872,6 +40998,19 @@ const IMP_REVIEW_HULLS: Record<string, ImportedRobot> = {
       check('visuals/lite: it is a simplification, not a truncation (fewer triangles, still a shape)', tris > 2000 && tris < triangleCount(parts), String(tris));
     }
     check('visuals/lite: a target no mesh can meet answers null, and the relay then sends the picture alone', (await liteMesh(glb, 2000)) === null);
+    // many colours on many moving parts (a CAD's own, or the importer's Color): 325 meshes, over the relay's JSON and
+    // material caps as stored, still go out, each moving part with its biggest colours
+    {
+      const { exportStoredScene } = await import('../src/robotImport/engine/floatGlb');
+      const cube = partOf(new THREE.BoxGeometry(0.02, 0.02, 0.02), [0, 0, 0], 'c');
+      const colours = (row: number) =>
+        Array.from({ length: 25 }, (_, k) => ({ ...cube, positions: cube.positions.map((v, i) => v + [0.03 * k, 0.05 * row, 0][i % 3]), color: [k / 25, (k * 7 % 25) / 25, (k * 11 % 25) / 25] as [number, number, number] }));
+      const info = { v: 1, role: 'roller', axis: [1, 0, 0], radius: 1, deploy: 0, line: 1 };
+      const stored = await exportStoredScene({ rest: colours(0), moving: Array.from({ length: 12 }, (_, i) => ({ info: { ...info, id: i }, pivot: [0, 0, 0], parent: -1, parts: colours(i + 1) })) } as never);
+      const out = await liteMesh(stored, IV.VISUAL_MAX_BYTES.mesh);
+      const why = [stored, out!].map((b) => VC.validateMeshGlb(new Uint8Array(b), 64 * 1024 * 1024));
+      check('visuals/lite: a robot in 25 colours on 12 moving parts is over the relay’s caps as stored, and its lighter copy is not', !!out && why[0] !== null && why[1] === null, JSON.stringify(why));
+    }
   } finally {
     if (!hadReader) delete g.FileReader;
   }
@@ -45385,8 +45524,10 @@ function fxImportFixed(): RobotSpec {
       /e\.importModel\(\[file\], \{ budget: Number\.MAX_SAFE_INTEGER, signal: abort\.signal \}\)/.test(ed) &&
       /pickModel = buildMeshGroup\(visible\(state\.parts\), 'pick'\)/.test(pv) &&
       /const target = pickModel \?\? model;/.test(pv) &&
-      /shown: normalised\.shownParts \?\? null,/.test(ed) &&
-      /modelParts: normalised\.shownParts \?\? normalised\.modelParts,/.test(ed),
+      // drawn and baked in the player's colours (`withColors`), the full copy still
+      /const drawnFrom = normalised\?\.shownParts \?\? normalised\?\.modelParts;/.test(ed) &&
+      /shown: normalised\.shownParts \? drawn : null,/.test(ed) &&
+      /modelParts: withColors\(normalised\.shownParts \?\? normalised\.modelParts, cur\.doc\.setup\.colors\),/.test(ed),
   );
 }
 
@@ -46582,7 +46723,7 @@ function fxImportFixed(): RobotSpec {
   );
   check(
     'play: an imported robot DISABLES Solo record, Ranked and Duo record (no "last standard robot" note)',
-    (playSrc.match(/disabled: !multiplayer \|\| (!signedIn \|\| )?unrankedActive/g) ?? []).length === 3 &&
+    (readFileSync('src/ui/playModes.ts', 'utf8').match(/off: own\b/g) ?? []).length === 3 &&
       !playSrc.includes('standardOnly') &&
       !playSrc.includes('importNote'),
   );
@@ -47106,7 +47247,7 @@ function fxImportFixed(): RobotSpec {
   const newest = gates.reduce((a, g) => (g.n > a.n ? g : a), { n: 0, at: '' });
   check('sim patch: the gates were found (the next check is not vacuous)', gates.length >= 20, String(gates.length));
   // patches with no gate, each by the owner's decision: their rule runs for every replay (the ledger says so)
-  const ungated = [20, 21]; // the BIOBUZZ 3D intake that folds and lifts; the BIOBUZZ build rules (`deck.ts`)
+  const ungated = [20, 21, 22, 23, 24, 26]; // the BIOBUZZ 3D intake that folds and lifts; the build rules (`deck.ts`), twice; the fold in 2D; the bolted intake; the size rules (`legal.ts`)
   check(
     'sim patch: SIM_PATCH is the newest gate the code has, or a patch named as having none (a lower value stamps every new replay below rules it was recorded with)',
     Math.max(newest.n, ...ungated) === Cfg.SIM_PATCH && ungated.every((n) => !gates.some((g) => g.n === n) && readFileSync('src/config.ts', 'utf8').includes(` *  ${n}  BIOBUZZ`)),
@@ -47189,7 +47330,7 @@ function fxImportFixed(): RobotSpec {
     const spec = { name: 'R', drivetrain: 'mecanum', length: 18, width: 18, bbMech: { launcher: { kind: 'turret' }, intake: { kind: 'sweeper' } } };
     const stored: Blob = {
       game: 'biobuzz', runLength: 'auto', pace: 'pb', communityToasts: false, audio: { volume: { master: 1, penalty: 0.2 } },
-      spec: { ...spec, plateFont: 'racing', bbMech: { ...spec.bbMech, intake: { kind: 'sweeper', feed: 'mixed', reject: 'bar' } } },
+      spec: { ...spec, plateFont: 'racing', bbMech: { ...spec.bbMech, intake: { kind: 'sweeper', feed: 'mixed', reject: 'bar', arm: 'folding' } } },
       bindings: {
         keys: { fire: [' '], bbNectar: ['n'], bbReverse: ['n'], flyPreset: ['9'] },
         pad: { curve: 1.5, turnCurve: 1.5, buttons: { fire: [7], bbBar: [4] }, combos: { fire: [], bbBar: [[4, 5]] } },
@@ -47212,7 +47353,7 @@ function fxImportFixed(): RobotSpec {
     check('settings keep 6: an unsplit turn curve is not brought back, so it follows the curve production saved',
       out.bindings.pad.turnCurve === undefined && out.bindings.pad.curve === 2);
     check('settings keep 6: a split one is', (keepImportsFromOlderClient({ ...stored, bindings: { ...stored.bindings, pad: { ...stored.bindings.pad, turnCurve: 3 } } }, prod) as Blob).bindings.pad.turnCurve === 3);
-    check('settings keep 1: the robot comes back whole with its plate font and intake feed / reject when production sent it minus them',
+    check('settings keep 1: the robot comes back whole with its plate font and intake feed / reject / arm when production sent it minus them',
       out.spec === stored.spec);
     check('settings keep 1: ...and a robot production changed stands',
       (keepImportsFromOlderClient(stored, { ...prod, spec: { ...spec, length: 17 } }) as Blob).spec.length === 17);
@@ -47335,7 +47476,7 @@ function fxImportFixed(): RobotSpec {
     );
     check(
       'boot: the gate shows the failure card in place of the app, and the boot screen leaves for it',
-      /\) : bootFailed \? \(\s*<StartFailed \/>\s*\) : ready \? \(/.test(main) && /const showing = closed \? !asking : save \|\| ready \|\| bootFailed;/.test(main),
+      /\) : bootFailed \? \(\s*<StartFailed \/>\s*\) : ready \? \(/.test(main) && /const showing = \(save && BUILD_CLOSED\) \|\| \(closed \? !asking : save \|\| ready \|\| bootFailed\);/.test(main),
       'src/main.tsx Root',
     );
     let html = '';
@@ -47944,7 +48085,7 @@ function fxImportFixed(): RobotSpec {
   const shell = text('src/ui/AppShell.tsx');
   const browser = text('src/ui/RoomBrowser.tsx');
   const esc = text('src/ui/useEscape.ts');
-  const calls = [...app.matchAll(/<ModeSelect\b[\s\S]*?\n\s*\/>/g)].map((m) => m[0]);
+  const calls = [...app.matchAll(/<ModeSelect\n[\s\S]*?\n\s*\/>/g)].map((m) => m[0]);
   check('A1: the Import button is drawn only when onImport is given, and onImport is optional',
     /onImport\?: \(id\?: string\) => void;/.test(modes) &&
       /\{onImport && \(\s*<button className="ds-btn small" onClick=\{\(\) => onImport\(\)\}>\s*Import\s*<\/button>\s*\)\}/.test(modes) &&
@@ -47953,13 +48094,13 @@ function fxImportFixed(): RobotSpec {
   check('a game picker lists the games in season order (BIOBUZZ, DECODE, Chain Reaction), not the module order',
     /SEASON_ORDER\.indexOf\(a\.id\) - SEASON_ORDER\.indexOf\(b\.id\)/.test(readFileSync('src/seasonVisibility.ts', 'utf8')) && SEASON_ORDER_L.join() === 'biobuzz,decode,chain');
   check('A1: every <ModeSelect> call passes onImport only where the importer is open',
-    calls.length === 2 && calls.every((c) => /onImport=\{importerOn \? [^\n]*: undefined\}/.test(c)), String(calls.length));
+    calls.length === 1 && app.split('<ModeSelect').length === 3 && /onImport=\{importerOn \? [^\n]*: undefined\}/.test(calls[0]) && /\n    onImport: importerOn \? [^\n]*: undefined,/.test(app), String(calls.length));
+  const table = text('src/ui/playModes.ts');
   check('A2: Solo record, Ranked and Duo record stay disabled for an import and show no imported-robot hint',
     !/importedNote|Pick a standard robot/.test(modes) &&
-      /entry\('Solo record', onRecordRun, \{ disabled: !multiplayer \|\| unrankedActive \}\)/.test(modes) &&
-      /entry\('Duo record', onDuoRecord, \{ disabled: !multiplayer \|\| unrankedActive \}\)/.test(modes) &&
-      /disabled: !multiplayer \|\| !signedIn \|\| unrankedActive,/.test(modes) &&
-      /note: !unrankedActive && multiplayer && !signedIn \? 'Sign in to play ranked' : null/.test(modes));
+      /const own = offline \?\? \(isUnrankedSpec\(/.test(table) && /id: 'record',[^\n]*off: own \}/.test(table) &&
+      /id: 'duo',[^\n]*off: own \}/.test(table) && table.includes('off: own ?? (p.signedIn ? undefined : SIGN_IN_FIRST) }') &&
+      /disabled=\{!!m\.off\}/.test(modes));
   check('A3: leaving the game screen by any route leaves the online session too',
     /const sessionLeftScreenRef = useRef\(screen\);\s*useEffect\(\(\) => \{\s*const was = sessionLeftScreenRef\.current;\s*sessionLeftScreenRef\.current = screen;\s*if \(was !== 'game' \|\| screen === 'game'\) return;\s*if \(sessionRef\.current\) leaveSession\(\);/.test(app));
   const { AppBoundary: ShellBoundary } = await import('../src/ui/AppBoundary');
@@ -51659,6 +51800,7 @@ function fxImportFixed(): RobotSpec {
     removed: [1, 2],
     apart: [10, 11],
     keepFloating: [40],
+    colors: [{ color: '#ff0000', bodies: [3, 20] }],
     removedFound: 2,
     removedRows: [{ row: { role: 'roller', bodies: [60], found: true }, at: 1 }],
     notMoving: [61],
@@ -51672,12 +51814,12 @@ function fxImportFixed(): RobotSpec {
     hoodOut: true,
     detailHome: { at: 0, setup: {} },
   };
-  const BODY_KEYED = ['apart', 'detailHome', 'foundMotion', 'hood', 'hoodOut', 'keepFloating', 'listWas', 'motion', 'motionFinder', 'notMoving', 'parkedHood', 'parkedRows', 'removed', 'removedFound', 'removedRows', 'solids', 'stillWas'];
+  const BODY_KEYED = ['apart', 'colors', 'detailHome', 'foundMotion', 'hood', 'hoodOut', 'keepFloating', 'listWas', 'motion', 'motionFinder', 'notMoving', 'parkedHood', 'parkedRows', 'removed', 'removedFound', 'removedRows', 'solids', 'stillWas'];
   const r = em.setupForReread(full, geo.FULL_DETAIL);
   const keys = Object.keys(full) as (keyof Setup)[];
   const kept = keys.filter((k) => !BODY_KEYED.includes(k) && k !== 'triBudget');
   check(
-    'X1: a Detail re-read starts from a setup naming no body of the old read (moving parts and their finder version, deleted, left-out and kept-floating parts), every other field as it was, at the new detail',
+    'X1: a Detail re-read starts from a setup naming no body of the old read (moving parts and their finder version, deleted, left-out and kept-floating parts, the part colours), every other field as it was, at the new detail',
     BODY_KEYED.every((k) => !(k in r)) && kept.every((k) => J(r[k]) === J(full[k])) && r.triBudget === geo.FULL_DETAIL && kept.length === 10 &&
       !('removedFound' in em.savedSetup(full)),
     J(r),
@@ -59077,14 +59219,20 @@ const scoreScreenCharged = (x: { dodges: DodgeReport[]; behaviour: ScoreScreenBe
       openWithoutSaving('/', '?neon_auth_session_verifier=x') && openWithoutSaving('/', '?a=1&dsim_oauth=1') &&
       !['/', '/biobuzz', '/account', '/records', '/privacy/x', '/replay/privacy'].some((p) => openWithoutSaving(p, '?x=dsim_oauth')));
   check('save screen: a page inside another app is told to open the browser first',
-    inAppBrowser('ios', IPHONE.replace(' Safari/604.1', '')) && inAppBrowser('android', PIXEL.replace('K)', 'K; wv)')) && !inAppBrowser('ios', IPHONE) && !inAppBrowser('android', PIXEL));
-  check('turning: a match is sideways on a phone and a tablet, and its results work either way',
-    turnFor('game', null, false, true) === 'sideways' && turnFor('game', null, false, false) === 'sideways' && turnFor('game', null, true, true) === null);
-  check('turning: a phone holds Play sideways and menus upright; a tablet holds them either way',
-    turnFor('modes', null, false, true) === 'sideways' && ['home', 'records', 'profile', 'wrapped'].every((s) => turnFor(s, null, false, true) === 'upright' && turnFor(s, null, false, false) === null) && turnFor('modes', null, false, false) === null);
-  check('⚠️ turning: rooms and legal pages never ask for a turn', ['lobby', 'rooms', 'privacy', 'terms'].every((s) => turnFor(s, null, false, true) === null));
-  check('turning: ranked is a sideways page on a phone (its ready-up leads into a match), and the pages an email opens are upright',
-    turnFor('matchmaking', null, false, true) === 'sideways' && turnFor('matchmaking', null, false, false) === null && ['accountreset', 'accountverify'].every((s) => turnFor(s, null, false, true) === 'upright'));
+    wrongBrowser('ios', IPHONE.replace(' Safari/604.1', '')) && wrongBrowser('android', PIXEL.replace('K)', 'K; wv)')) && !wrongBrowser('ios', IPHONE) && !wrongBrowser('ios', IPAD) && !wrongBrowser('android', PIXEL));
+  const others = ['CriOS/140.0.0.0', 'FxiOS/143.0', 'GSA/390.0.0', 'Version/18.0 EdgiOS/140.0', 'Version/18.5 DuckDuckGo/7'].map((b) => IPHONE.replace('Version/18.5', b));
+  check('⚠️ save screen: on an iPhone only Safari will do (owner), and no other browser passes for the saved app',
+    others.every((ua) => wrongBrowser('ios', ua) && !savedApp({ ua, standalone: true, displayMode: true })) &&
+      savedApp({ ua: IPHONE.replace(' Version/18.5', '').replace(' Safari/604.1', ''), standalone: true, displayMode: false }) && !savedApp({ ua: IPHONE, standalone: false, displayMode: false }));
+  check('⚠️ save screen: a sign-in opens the browser only until it is used, and the closed alpha asks to save first',
+    readFileSync('src/ui/device.ts', 'utf8').includes('openWithoutSaving(window.location.pathname, window.location.search)') &&
+      readFileSync('src/main.tsx', 'utf8').includes('save && (BUILD_CLOSED || !closed) ?'));
+  check('phone setup: every game has a real picture of itself and of each camera it offers',
+    [['biobuzz', 'game auto driver chase'], ['decode', 'game auto chase'], ['chain', 'game auto chase']].every(([g, of]) => of.split(' ').every((v) => readFileSync(`public/setup/${g}-${v}.webp`).length > 1000)));
+  check('turning: every page is held sideways (owner, 2026-12-26: "No more vertical")',
+    ['home', 'modes', 'matchmaking', 'configure', 'records', 'profile', 'account', 'lobby', 'rooms', 'game', 'replay', 'competitions', 'donate', ''].every((x) => turnFor(x, true) === 'sideways' && turnFor(x, false) === 'sideways'));
+  check('⚠️ turning: a phone holds Wrapped upright, its story cards being tall; a tablet has the desktop page, sideways', turnFor('wrapped', true) === 'upright' && turnFor('wrapped', false) === 'sideways');
+  check('⚠️ turning: the pages that open in a browser work either way', ['privacy', 'terms', 'accountreset', 'accountverify'].every((x) => turnFor(x, true) === null));
   {
     const kept = new Map<string, string>();
     const had = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
@@ -59105,40 +59253,36 @@ const scoreScreenCharged = (x: { dodges: DodgeReport[]; behaviour: ScoreScreenBe
     matchViews(true).some((o) => o.v === 'driver') && !matchViews(false).some((o) => o.v === 'driver') &&
       matchViewOf('driver', true) === 'driver' && matchViewOf('driver', false) === 'auto' && matchViewOf('chase', false) === 'chase' && matchViewOf('orbit', true) === 'auto');
   const manifest = JSON.parse(readFileSync('public/manifest.webmanifest', 'utf8')) as { orientation?: string; display?: string };
-  check('⚠️ turning: the saved app is not fixed one way round (menus are upright, matches sideways)', manifest.orientation === undefined && manifest.display === 'standalone');
+  check('turning: the saved Android app opens sideways', manifest.orientation === 'landscape' && manifest.display === 'standalone');
   check('zoom lock: the page head and the root style both refuse it on a touch device',
     /maximum-scale=1, user-scalable=no/.test(readFileSync('index.html', 'utf8')) && /pointer: coarse\) \{\s*html \{\s*touch-action: pan-x pan-y;/.test(readFileSync('src/ui/phone.css', 'utf8')));
   // A PHONE'S PLAY (owner, approved 2026-12-26)
   const text = (p: string): string => readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
-  const play = text('src/ui/ModeSelect.tsx');
-  const phonePlay = play.slice(play.indexOf('  if (phone)\n'), play.indexOf('className="ds-setup-side"'));
-  check('phone Play: the same modes card and robot space as the desktop page, not a second copy',
-    play.split('{modes}').length === 3 && play.split('{view}').length === 3 && phonePlay.includes('{modes}') && phonePlay.includes('{view}'));
-  check('⚠️ phone Play: it has no bar, so it carries its own Back, the game picker and Rejoin',
-    /onClick=\{onBack\}/.test(phonePlay) && /onGame\(g as GameId\)/.test(phonePlay) && /activeGame && \(\s*<button[^>]*onClick=\{onRejoin\}/.test(phonePlay));
-  check('⚠️ phone Play: its card counts as the page being on screen, or the blank-page watch sends it Home',
-    text('src/ui/shellWatch.ts').includes("'.ph-play-side'") && phonePlay.includes('className="ph-play-side"'));
-  // A PHONE'S HOME (owner, approved 2026-12-25, built 2026-12-26)
-  const homeText = text('src/ui/HomeMenu.tsx');
-  const phoneHome = homeText.slice(homeText.indexOf('  if (phone)\n'), homeText.indexOf('<div className="ds-home">'));
+  const lobbyText = text('src/ui/PhoneLobby.tsx');
+  const modesText = text('src/ui/PhoneModes.tsx');
+  const modeTable = text('src/ui/playModes.ts');
   const phoneApp = text('src/ui/App.tsx');
-  check('⚠️ phone Home: a phone only (never a width), and not in Discord, whose Home holds the lobby button',
-    phoneApp.includes("const phoneHome = phonePages && screen === 'home';"));
-  check('phone Home: it draws at Play\'s camera, so tapping Play moves nothing', phoneApp.includes("phoneHome ? 'setup' : screen === 'home'"));
-  check('⚠️ phone Home: it has no bar or footer, so it carries the games, the menu, the robot, Play and the bottom bar',
-    ['aria-label="Menu"', 'onGame(g.id)', '<StageRobot', '<SponsorPresents />', '<RobotStrip', "onNav('play')", '<PhoneTabs on="home"', '<MoreSheet', '{links}', 'className={`ph-story'].every((t) => phoneHome.includes(t)));
-  check('⚠️ phone Home: it counts as the page being on screen for the blank-page watch',
-    text('src/ui/shellWatch.ts').includes("'.ph-home'") && phoneHome.includes('className="ph-home"'));
+  check('phone lobby: the desktop, the lobby and Modes read one table of modes and its reasons',
+    [text('src/ui/ModeSelect.tsx'), lobbyText, modesText].every((f) => f.includes('useModeEntries(props)')) && phoneApp.includes('<PhoneModes {...playProps}'));
+  check('⚠️ phone lobby: Play starts the mode picked last, per game, and never Ranked again while a search runs',
+    modeTable.includes("entries.find((e) => e.id === id && !(queued && id === 'ranked')) ?? entries[0]") && modeTable.includes('[game]: next') &&
+      text('src/storageKeys.ts').includes('key: LAST_MODE_KEY,'));
+  check('⚠️ phone lobby: a search keeps running while you play solo, and says so',
+    text('src/ui/Matchmaking.tsx').includes('Play solo while you wait') && lobbyText.includes('<QueueBar onOpen={onQueue} />') && modesText.includes('<QueueBar'));
+  check('⚠️ phone lobby: no bar, so it carries the profile, the pages, the robot, a match to rejoin and the tutorial offer',
+    ['<ProfileChip', '<SponsorPresents />', "onNav('records')", "onNav('configure')", '<StageRobot', '<RobotStrip', 'onClick={onRejoin}', 'onClick={onTutorial}'].every((t) => lobbyText.includes(t)));
+  check('⚠️ phone lobby: it counts as the page being on screen, or the blank-page watch sends it Home',
+    text('src/ui/shellWatch.ts').includes("'.ph-play-side', '.ph-play-foot'") && lobbyText.includes('className="ph-play-side"') && lobbyText.includes('className="ph-play-foot"'));
   // A PHONE'S CONFIGURE (owner, approved 2026-12-25, built 2026-12-26)
   const phoneConf = text('src/ui/PhoneConfigure.tsx');
   // A PHONE'S ROBOT BUILDER (owner, approved 2026-12-25, built 2026-12-26)
   const builderText = text('src/ui/PhoneBuilder.tsx');
   const menuText = text('src/ui/Menu.tsx');
   const phoneMenu = menuText.slice(menuText.indexOf('  if (phone) {\n'), menuText.indexOf("the page heading is owned by the Configure host"));
-  check('⚠️ phone builder: held sideways on a phone, either way on a tablet, and the list under it upright',
-    turnFor('configure', 'robot', false, true) === 'sideways' && turnFor('configure', 'robot', false, false) === null && turnFor('configure', 'menu', false, true) === 'upright');
-  check('phone builder: the six approved tabs, in order',
-    [...phoneMenu.slice(phoneMenu.indexOf('\n              : [')).matchAll(/label: '(\w+)'/g)].map((m) => m[1]).join() === 'Presets,Drive,Frame,Intake,Shooter,Look');
+  check('phone builder: the seven approved tabs down the side, in order; Presets holds no team or import',
+    [...phoneMenu.slice(phoneMenu.indexOf('\n              : [')).matchAll(/label: '(\w+)'/g)].map((m) => m[1]).join() === 'Presets,Drive,Frame,Intake,Shooter,Look,Team' &&
+      !/teamFields|importRow/.test(phoneMenu.slice(phoneMenu.indexOf('const presetsTab'), phoneMenu.indexOf('const teamTab'))) &&
+      /\.ph-build-tabs \{[^}]*flex-direction: column;/.test(text('src/ui/phone-settings.css')));
   check('⚠️ phone builder: every row of the desktop page is on it, and is the same row, not a copy',
     ['savedRow', 'importRow', 'presetRow', 'importedPanel', 'teamFields', 'drivetrainRows', 'driveRows', 'parkRows', 'stats'].every((n) => {
       const desktop = menuText.slice(menuText.indexOf('the page heading is owned by the Configure host'), menuText.indexOf('const keptEdits'));
@@ -59146,39 +59290,58 @@ const scoreScreenCharged = (x: { dodges: DodgeReport[]; behaviour: ScoreScreenBe
     }) && ["mechRows('frame')", "mechRows('intake')", "mechRows('shooter')", '<RobotKindRow', '<SandboxTuneRows', '<CosmeticsRows'].every((t) => phoneMenu.includes(t)));
   check('⚠️ phone builder: it has no bar, so it carries its own Back, and its card counts for the blank-page watch',
     builderText.includes('onClick={onBack}') && builderText.includes('className="ph-play-side ds-panel"'));
-  check('⚠️ phone Configure: a phone only, and the builder is its own page beside it',
-    phoneApp.includes("const phonePages = useIsPhone() && !inActivity;") && phoneApp.includes("phonePages && screen === 'configure' && route.sub !== 'robot'"));
-  check('phone Configure: its pages carry their own Back and the bottom bar',
-    /<PhoneBar title=\{LABELS\[section\]\.label\} onBack=\{phone\.onBack\} \/>/.test(text('src/ui/Configure.tsx')) && text('src/ui/AppShell.tsx').includes('<PhoneTabs on={tabs} onNav={onNav} />'));
+  check('⚠️ phone Settings: a phone only, side tabs without Robot, and `/configure/menu` or a 2D graphics link opens Controls',
+    phoneApp.includes("const phoneSettings = phonePages && screen === 'configure' && !phoneBuilder;") &&
+      text('src/ui/Configure.tsx').includes("sections.filter((s) => s !== 'robot')") &&
+      text('src/ui/Configure.tsx').includes("if (phone && !phone.builder && section === 'robot') section = 'controls';"));
+  check('⚠️ phone: every page’s Back is Home, wherever it was opened from (owner): menus, Modes, another player, a replay',
+    phoneApp.includes("const phoneBack = (): void => navigate('home');") && phoneApp.includes('phone={phoneProfile ? profilePhone : undefined}') &&
+      phoneApp.includes("navigate(replayObj || phonePages ? 'home' : 'records')") && text('src/ui/PhoneModes.tsx').includes('onBack={goHome}') &&
+      !/history\.back\(|backInApp/.test(text('src/ui/pageScroll.ts') + text('src/ui/PhonePage.tsx') + text('src/ui/PhoneModes.tsx')));
+  check('⚠️ phone About: every footer and legal link is the footer itself, never a second list',
+    phoneConf.includes('<FootBody />') && phoneConf.includes('<SocialLinks />') && phoneConf.includes('<YearButton wrapped={wrapped} />'));
+  check('phone Controls: the buttons offered are the contract’s, and Custom is shown, never picked',
+    ['hideableTouchButtons(game, build)', "withTouchPreset(layout, 'simple')", "withTouchPreset(layout, 'all')", 'withTouchHidden(layout, b.action, !on)'].every((t) => phoneConf.includes(t)) &&
+      !phoneConf.includes("withTouchPreset(layout, 'custom')"));
+  check('⚠️ touch: a pad at Extra still has every button on screen and clear of the sticks on the smallest phone',
+    GAME_IDS.every((g) => {
+      const vp = { w: 568, h: 320 };
+      const p = packTouchControls(visibleTouchButtons(g, { spec: g === 'biobuzz' ? BB_DEFAULT_SPEC : DEFAULT_SPEC, autoIntake: false, autoFire: false, fieldCentric: false, aimAssist: true }), { ...DEFAULT_MOBILE_LAYOUT, scale: 1.3 }, vp);
+      const all = [p.drive, p.turn, ...p.buttons];
+      return all.every((c, i) => c.x - c.size / 2 >= 0 && c.x + c.size / 2 <= vp.w && c.y - c.size / 2 >= 0 && c.y + c.size / 2 <= vp.h &&
+        all.slice(i + 1).every((d) => Math.hypot(c.x - d.x, c.y - d.y) >= (c.size + d.size) / 2));
+    }));
   check('phone Controls: Auto fire is not offered where the game has none, and the picture is the match’s own packer',
     phoneConf.includes('offersAutoFire !== false && (') && phoneConf.includes('packTouchControls(visibleTouchButtons('));
-  // A PHONE'S RECORDS (owner, approved 2026-12-25, built 2026-12-26)
+  // A PHONE'S RECORDS AND PROFILE, SIDEWAYS (owner, approved 2026-12-26)
   const recordsText = text('src/ui/Records.tsx');
-  const phoneRecs = recordsText.slice(recordsText.indexOf('  if (props.phone) {\n'), recordsText.indexOf('className="rb-records"'));
-  check('⚠️ phone Records: a phone only, over the bottom bar, with every tab, the game and the search on it',
-    phoneApp.includes("const phoneRecords = phonePages && screen === 'records';") && phoneApp.includes("phoneRecords ? 'records' :") &&
-      ['<PhoneBar title="Records">', 'props.onGame(g as GameId)', '<UserSearchBar', 'RECORDS_PAGES.map', '<Page {...props} />'].every((t) => phoneRecs.includes(t)));
+  const phoneRecs = recordsText.slice(recordsText.indexOf('  if (phone) {\n'), recordsText.indexOf('className="rb-records"'));
+  check('⚠️ phone Records: side tabs, Find a player at the foot of the column, and the search in the page’s place',
+    ['<PhonePage', 'RECORDS_PAGES.map', 'foot={', '<UserSearchBar', '<Page {...props} phone />'].every((t) => phoneRecs.includes(t)));
+  const boardText = text('src/ui/Leaderboard.tsx');
+  check('phone Records: the board’s game is a phone’s own wheel on its control line, and a record row names the robot',
+    boardText.includes('<PhonePick label="Game"') && boardText.includes('robotOf(rec.config.spec'));
   check('⚠️ phone Records: every history list draws one-line rows there, never a table to scroll sideways',
     ['MatchHistory', 'PracticeReplays', 'LanReplays'].every((f) => text(`src/ui/${f}.tsx`).includes('{phone ? (')) &&
       text('src/ui/MyRecords.tsx').split('phone={nav.phone}').length === text('src/ui/MyRecords.tsx').split(/<(?:MatchHistory|PracticeReplays|LanReplays)\b/).length);
-  // A PHONE'S PROFILE (owner, approved 2026-12-25, built 2026-12-26)
   const phoneProf = text('src/ui/Profile.tsx');
-  check('⚠️ phone Profile: a phone only, over the bottom bar, for a player’s page and for Appearance and Account',
-    phoneApp.includes("const phoneProfile = phonePages && (screen === 'profile' || screen === 'account' || screen === 'accountreset' || screen === 'accountverify');") && phoneApp.includes("phoneProfile ? 'profile' : undefined") &&
-      ['Appearance', 'Account'].every((f) => text(`src/ui/${f}.tsx`).includes('{phone ? <PhoneBar title="Profile" /> :')));
-  check('⚠️ phone Profile: Back returns to the page it was opened from, and up to Records when a link opened it',
-    phoneApp.includes("backInApp() || navigate('records')") && /const next = \{ id: newId\(\), pushed: true \};/.test(text('src/ui/pageScroll.ts')) &&
-      /pushed: e\.pushed === true \|\| undefined/.test(text('src/ui/pageScroll.ts')));
+  check('⚠️ phone Profile: your page is Profile’s Overview, another player’s is Back and Share, and Appearance and Account are its tabs',
+    phoneProf.includes('<PhoneProfile on="overview"') && phoneProf.includes('<PhonePage title="Profile"') &&
+      ['appearance', 'account'].every((id) => text(`src/ui/${id === 'account' ? 'Account' : 'Appearance'}.tsx`).includes(`<PhoneProfile on="${id}"`)));
+  check('⚠️ phone Profile: the lobby’s chip opens your own page, or Account to sign in',
+    phoneApp.includes("navigate('profile', { username: viewerUsername })") && phoneApp.includes(": navigate('account');"));
+  check('⚠️ phone Profile: the pages an email opens have no side column (none fits upright)',
+    ['AccountReset', 'AccountVerify'].every((f) => text(`src/ui/${f}.tsx`).includes('<PhoneSimple onBack={onAccount}>')));
   check('phone Profile: its history and competitions are one-line rows, and the history knows whose it is',
-    phoneProf.includes('{phone ? (\n        <PhoneRows>') && /phone=\{phone\}\n\s+userId=\{stats\?\.userId\}/.test(text('src/ui/CareerView.tsx')));
+    phoneProf.includes('{phone ? (\n        <PhoneRows>') && /phone\n\s+userId=\{stats\?\.userId\}/.test(text('src/ui/CareerView.tsx')));
   // A PHONE'S WRAPPED STORY AND FRIENDS LIST (owner, approved 2026-12-26)
   const wr = text('src/ui/wrapped/Wrapped.tsx');
   check('⚠️ phone Wrapped: a story on phones only; pausing, sharing and the turn screen all stop its clock',
     wr.includes('const story = useIsPhone() && !inDiscordActivity();') && wr.includes('const hidden = away || (story && !upright);') &&
       wr.includes('hold || paused || sharing || hidden ||') && wr.includes('<StoryShare key={id}'));
-  check('phone Wrapped: Home has the ring, and the invitation stays off it (it covered Play)',
-    text('src/ui/HomeMenu.tsx').includes("wrapped.unseen || wrapped.entry === 'signin' ? ' unseen'") &&
-      phoneApp.includes("{screen === 'home' && !phoneHome && inviteQuiet"));
+  check('phone Wrapped: Settings in the lobby has the dot, and the invitation stays off it (it covered Play)',
+    lobbyText.includes('{unseen && <span className="ds-wr-dot corner"') && phoneApp.includes('unseen={homeWrapped?.unseen}') &&
+      phoneApp.includes("{screen === 'home' && !phoneLobby && inviteQuiet"));
   const phoneFr = text('src/ui/PhoneFriends.tsx');
   check('⚠️ phone Friends: one button a row; Do not disturb gets none, and in a room a friend is invited to it, never challenged away',
     text('src/ui/FriendsPanel.tsx').includes('if (phone)\n    return (') &&
@@ -59186,17 +59349,31 @@ const scoreScreenCharged = (x: { dodges: DodgeReport[]; behaviour: ScoreScreenBe
       phoneFr.includes('!canChallenge(f) ? null : inRoom ? inviteKey(f.username!, true) : <Formats'));
   check('⚠️ phone Friends: accepting a challenge from a room asks before leaving it, from the list and from a toast',
     /const onJoinInvite = [\s\S]{0,420}querySelector\('\.ph-room'\) &&\s+!window\.confirm\([\s\S]{0,120}return;[\s\S]{0,900}dismissRoomInvite/.test(phoneApp));
-  // A PHONE'S REPLAY, HELD UPRIGHT (owner, approved 2026-12-26)
+  // A PHONE'S REPLAY (owner, approved 2026-12-26): one video player
   const rep = text('src/ui/ReplayView.tsx');
-  check('⚠️ phone replay: never in Discord, and turning re-fits the one stage every page shares',
-    rep.includes('const phone = onPhone && !inDiscordActivity();') &&
-      rep.includes('}, [recording, status, railOpen, phone, wide]);') && rep.split('ref={sceneHostRef}').length === 2 && rep.split('ref={canvasRef}').length === 2);
+  check('⚠️ phone replay: never in Discord, never by how it is held, one stage, and the fouls are in the options sheet',
+    rep.includes('const phone = usePhonePages();') && !rep.includes('useHeldUpright') && !rep.includes('PhoneBar') && rep.includes('<PhoneFouls') &&
+      rep.includes('}, [recording, status, railOpen, phone]);') && rep.split('ref={sceneHostRef}').length === 2 && rep.split('ref={canvasRef}').length === 2);
   check('phone replay: its options close themselves, and a camera picked there is the one the video is saved in',
     rep.includes('if (!menuOpen || phone) return;') &&
       /setCameraPref\(c\);\n\s+setExportCam\(resolveSceneCamera\(true, hostCameraPick\(\), c\)\);/.test(rep));
   check('phone replay sideways: hidden controls take no taps but stay in reach of a keyboard, and paused, saving in real time or an open sheet keeps them up',
-    /\.ph-vid\.hid > :is\(\.ph-bar, \.ph-replay-keys\) \* \{\s+pointer-events: none;/.test(text('src/ui/phone.css')) &&
+    /\.ph-vid\.hid > :is\(\.ph-vtop, \.ph-replay-keys\) \* \{\s+pointer-events: none;/.test(text('src/ui/phone-replay.css')) &&
+      /\.ph-vid > \.ph-vtop \{\s+z-index: 2;/.test(text('src/ui/phone-replay.css')) &&
       rep.includes('const stay = !playing || menuOpen || recording;') && rep.includes("dragging.current || root.querySelector(':focus-visible')"));
+  // SETUP, SIGN-IN AND ROOMS ON A SIDEWAYS PHONE (owner, approved 2026-12-26)
+  const setupText = text('src/ui/PhoneSetup.tsx');
+  const authText = text('src/ui/AuthPanel.tsx');
+  check('⚠️ phone setup: a new phone starts on Easy, so Skip leaves it there, and the pictures are the match’s own buttons',
+    /setup && !hasStoredSettings\(\)[\s\S]{0,160}withTouchPreset\(s\.mobileLayout, 'simple'\)/.test(phoneApp) &&
+      setupText.includes("'How do you want to drive?'") && setupText.includes('<PadPicture'));
+  check('phone setup: field-centric or robot-centric is asked, and picking Easy again never changes the answer',
+    /fieldCentric: true \}\)\)/.test(setupText) && /fieldCentric: false \}\)\)/.test(setupText) && setupText.includes('...withAssists(s, { autoIntake: true }),'));
+  check('⚠️ phone sign-in: one field on screen, all of them kept in the form for password managers',
+    authText.includes('ph-off') && authText.includes('autoComplete') && text('src/ui/phone-start.css').includes('.ph-off'));
+  check('phone rooms and friends: one layout, never chosen by how the phone is held, and a room code is above the keyboard',
+    !/@media[^{]*orientation/.test(text('src/ui/phone-social.css')) && /\.ph-pop \.ds-field\.ph-code \{\s+order: -1;/.test(text('src/ui/phone-social.css')) &&
+      text('src/ui/Lobby.tsx').includes('className="ds-field ph-code"'));
   // STICKS AND THE TURN SCREEN (owner, 2026-12-26)
   {
     const { InputManager } = await import('../src/input/input');
@@ -59214,15 +59391,58 @@ const scoreScreenCharged = (x: { dodges: DodgeReport[]; behaviour: ScoreScreenBe
   check('⚠️ touch: leaving the app, the turn screen and the pad going away each let the sticks go',
     ["addEventListener('blur', letGo)", "addEventListener('pagehide', letGo)", "addEventListener('visibilitychange', hidden)", 'if (covered) letGo();'].every((t) => pads.includes(t)) &&
       /return \(\) => \{\n\s+inputManager\.releaseVirtual\(\);/.test(pads));
-  check('touch: a watcher gets no sticks', gv.includes('const touchPad = coarsePointer && (!pad || editingLayout) && !session?.spectator;') &&
-    /\{touchPad && controllerRef\.current && \(\s*<MobileControls/.test(gv) && gv.split('<MobileControls').length === 2);
+  check('touch: a watcher gets no sticks', gv.includes('{coarsePointer && !pad && !editingLayout && !session?.spectator && controllerRef.current && ('));
+  // BUTTONS A PLAYER HID (owner, approved 2026-12-26)
+  {
+    const { hiddenTouchButtons, hideableTouchButtons, pressFromMenu, withTouchHidden, withTouchPreset, withTouchTweak, touchPresetOf } = await import('../src/ui/mobileActions');
+    const vp = { w: 844, h: 390 };
+    const build = (g: GameId) => ({ spec: g === 'biobuzz' ? BB_DEFAULT_SPEC : DEFAULT_SPEC, autoIntake: false, autoFire: false, fieldCentric: false, aimAssist: true });
+    const D = DEFAULT_MOBILE_LAYOUT;
+    const names = (l: { action: string }[]) => l.map((b) => b.action).join();
+    const at = (g: GameId, l: typeof D, ghosts = false) =>
+      packTouchControls(visibleTouchButtons(g, build(g), l), l, vp, ghosts ? hiddenTouchButtons(g, build(g), l) : []).buttons;
+    check('⚠️ touch: every hidden button is in the match menu instead, and SHOOT and INTAKE never hide',
+      GAME_IDS.every((g) => {
+        const all = visibleTouchButtons(g, build(g));
+        const l = all.reduce((acc, b) => withTouchHidden(acc, b.action, true), D);
+        return names(hiddenTouchButtons(g, build(g), l)) === names(hideableTouchButtons(g, build(g))) &&
+          visibleTouchButtons(g, build(g), l).length + hiddenTouchButtons(g, build(g), l).length === all.length &&
+          visibleTouchButtons(g, build(g), l).every((b) => b.action === 'fire' || b.action === 'intake');
+      }));
+    const simple = withTouchPreset(D, 'simple');
+    check('touch: Simple hides Flip and Park, and Pass only while there is no partner',
+      touchPresetOf(simple, 'biobuzz', build('biobuzz')) === 'simple' && touchPresetOf(D, 'biobuzz', build('biobuzz')) === 'all' &&
+        touchPresetOf(withTouchHidden(D, 'park', true), 'biobuzz', build('biobuzz')) === 'custom' &&
+        ['bbPass', 'flipFront', 'park'].every((a) => names(hiddenTouchButtons('biobuzz', build('biobuzz'), simple)).includes(a)) &&
+        !names(hiddenTouchButtons('biobuzz', build('biobuzz'), simple, true)).includes('bbPass') &&
+        names(hiddenTouchButtons('biobuzz', build('biobuzz'), withTouchHidden(simple, 'bbPass', true), true)).includes('bbPass'));
+    check('⚠️ touch: the editor’s ghosts never move a button, so it shows the pad a match draws',
+      GAME_IDS.every((g) => at(g, simple).every((p) => at(g, simple, true).some((q) => q.button.action === p.button.action && q.x === p.x && q.y === p.y && q.size === p.size))));
+    const junk = coerceSettings({ mobileLayout: { hidden: ['park', 'park', 'fire', 'intake', 7, 'constructor'], passWithPartner: true, tweaks: { park: { size: 9, fade: 1, pos: { x: -4, y: 'a' } }, drive: { size: 0 }, nope: { size: 1.2 }, flipFront: null } } }).mobileLayout;
+    check('⚠️ touch: a stored layout is never trusted: real buttons only, size 70-150%, never under 40% there',
+      junk.hidden?.join() === 'park' && !junk.passWithPartner &&
+        JSON.stringify(junk.tweaks) === JSON.stringify({ drive: { size: 0.7 }, park: { pos: { x: 0, y: 0.5 }, size: 1.5, fade: 0.6 } }) &&
+        !('tweaks' in withTouchTweak(withTouchTweak(D, 'park', { size: 1.2 }), 'park', { size: 1 })));
+    const im = new InputManager(DEFAULT_BINDINGS);
+    const btn = (a: string) => allTouchButtons().find((b) => b.action === a)!;
+    pressFromMenu(im, btn('catalyst'));
+    const press = [im.poll(undefined, 1000), im.poll(undefined, 1100), im.poll(undefined, 1200)].map((c) => c.catalyst);
+    pressFromMenu(im, btn('bbPass'));
+    const hold = [im.poll(undefined, 2000), im.poll(undefined, 3400), im.poll(undefined, 3600)].map((c) => c.bbPass);
+    pressFromMenu(im, btn('park'));
+    im.poll(undefined, 4000);
+    check('⚠️ touch: the match menu presses a hidden button as the pad does: a press, a hold, a toggle',
+      press.join() === 'true,true,false' && hold.join() === 'true,true,false' && im.parkPressed);
+    check('⚠️ touch: a solo match waits under its menu and the button editor, and a hidden button is pressed once the menu is gone',
+      gv.includes('const covered = turned || menuOpen || editingLayout;') && gv.includes('if (b && input && !menuOpen) pressFromMenu(input, b);'));
+  }
   check('controller: its events bring the touch pad back, and a missed frame of getGamepads cannot',
     text('src/ui/usePad.ts').includes("'gamepaddisconnected', on)") && /return pad;\n\}/.test(text('src/ui/usePad.ts')) && gv.includes('const pad = usePad();'));
   {
     const cs = text('src/ui/ControlsSection.tsx');
-    check('⚠️ phone Controller page: the controller half alone, reached from the list, and Controls everywhere else',
-      cs.includes('{!padOnly && (\n            <div className="ds-bind-col">\n              <h3>Keyboard</h3>') && phoneConf.includes("onSection('controller')") &&
-        text('src/ui/Configure.tsx').includes("if (section === 'controller' && !phone) section = 'controls';"));
+    check('⚠️ phone Controller page: the controller half alone, a tab of its own, and Controls everywhere else',
+      cs.includes('{!padOnly && (\n            <div className="ds-bind-col">\n              <h3>Keyboard</h3>') && 
+        text('src/ui/Configure.tsx').includes("if ((section === 'controller' || section === 'about') && !phone) section = 'controls';"));
   }
   check('⚠️ clock: the last-ten blink fades the ink, never opacity (an iPhone left the old digits up)',
     /@keyframes blink \{\n  50% \{\n    color: [^}]*\}/.test(text('src/ui/styles.css')));
@@ -59231,10 +59451,195 @@ const scoreScreenCharged = (x: { dodges: DodgeReport[]; behaviour: ScoreScreenBe
   check('⚠️ turn screen: a solo match waits under it, an online one never does',
     gv.includes('controller.setCovered(coveredRef.current);') &&
       /if \(!this\.session\) \{[^}]*if \(!this\.covered\) this\.frameLogic\(dtMs\);\s+\} else \{/.test(text('src/game.ts')));
-  check('phone pages: a list a control replaces comes back under the page’s own top row',
-    text('src/ui/pageScroll.ts').includes(".ph-menu > .ph-bar"));
   check('phones draw the 3D stage: only the player\'s own 2D choice turns it off (owner: "allow for 3D rendering EVERYTHING")',
     /function wants3d\(game: GameId\): boolean \{\n  if \(!moduleFor\(game\)\.scene\) return false;\n  return getViewPref\(\) === '3d';\n\}/.test(text('src/ui/MenuStage.tsx')));
 }
+// ---- importer: box select (`src/robotImport/boxPick.ts`) -----------------------------------------
+{
+  const bp = await import('../src/robotImport/boxPick');
+  const { SolidIndex } = await import('../src/robotImport/solids');
+  type P = import('../src/robotImport/geometry').MeshPart;
+  const J = JSON.stringify;
+  /** one triangle a body, corners given */
+  const tris = (list: [number, number[]][]): P => ({
+    positions: new Float32Array(list.flatMap(([, c]) => c)),
+    indices: null,
+    color: [1, 1, 1],
+    name: 'p',
+    body: new Uint32Array(list.flatMap(([b]) => [b, b, b])),
+  });
+  const I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const flat = tris([
+    [1, [0.1, 0.1, 0, 0.2, 0.1, 0, 0.1, 0.2, 0]],
+    [2, [0.4, 0.1, 0, 0.9, 0.1, 0, 0.4, 0.2, 0]],
+    // a plate round the whole box: no corner and no edge of it is inside
+    [3, [-5, -5, 0, 5, -5, 0, 0, 9, 0]],
+    [4, [-0.9, -0.9, 0, -0.8, -0.9, 0, -0.9, -0.8, 0]],
+  ]);
+  const win = bp.boxOf({ x: 0, y: 0 }, { x: 0.5, y: 0.5 });
+  const cross = bp.boxOf({ x: 0.5, y: 0 }, { x: 0, y: 0.5 });
+  check(
+    'box select: a drag to the right takes the parts wholly inside, one to the left every part it touches, a plate with no corner in the box too',
+    win.mode === 'window' && cross.mode === 'crossing' && J(win.rect) === J(cross.rect) && J(bp.bodiesInBox([flat], I, win.rect, win.mode)) === J([1]) && J(bp.bodiesInBox([flat], I, cross.rect, cross.mode)) === J([1, 2, 3]),
+    J([bp.bodiesInBox([flat], I, win.rect, win.mode), bp.bodiesInBox([flat], I, cross.rect, cross.mode)]),
+  );
+  // a long thin triangle passing the box's corner without touching it: their boxes overlap, they do not
+  const past = tris([[7, [0.4, 0.9, 0, 0.9, 0.4, 0, 0.95, 0.45, 0]]]);
+  check('box select: a part whose own box overlaps the drawn one but passes its corner is not taken', !bp.bodiesInBox([past], I, cross.rect, 'crossing').length);
+  // bodies 1 and 2 are one CAD solid
+  const ix = new SolidIndex([[1, 3]]);
+  const peers = (b: number): readonly number[] => ix.peers(b);
+  check(
+    'box select: a CAD solid is taken whole: all of it inside for a window, any of it touched for a crossing; hidden parts are in no box',
+    !bp.bodiesInBox([flat], I, win.rect, 'window', { peers }).length &&
+      J(bp.bodiesInBox([flat], I, { minX: 0.05, minY: 0.05, maxX: 0.25, maxY: 0.25 }, 'crossing', { peers, hidden: [3] })) === J([1, 2]) &&
+      J(bp.bodiesInBox([flat], I, cross.rect, 'crossing', { hidden: [1, 3] })) === J([2]),
+  );
+  // a perspective view down −z (near 1, far 100): one part ahead, one behind the camera, one through the near plane
+  const f = 101 / -99;
+  const persp = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, f, -1, 0, 0, -200 / 99, 0];
+  const deep = tris([
+    [1, [-1, -1, -10, 1, -1, -10, 0, 1, -10]],
+    [2, [-1, -1, 10, 1, -1, 10, 0, 1, 10]],
+    [3, [-1, 0, -10, 1, 0, -10, 0, 0, 10]],
+  ]);
+  const all = { minX: -1, minY: -1, maxX: 1, maxY: 1 };
+  check(
+    'box select: what is behind the camera is in no box, and a part through the near plane is touched by the piece in view, never wholly inside',
+    J(bp.bodiesInBox([deep], persp, all, 'window')) === J([1]) && J(bp.bodiesInBox([deep], persp, all, 'crossing')) === J([1, 3]),
+    J([bp.bodiesInBox([deep], persp, all, 'window'), bp.bodiesInBox([deep], persp, all, 'crossing')]),
+  );
+  // an indexed part reads the same as its corners written out
+  const ind: P = { ...flat, indices: new Uint32Array(flat.positions.length / 3).map((_, i) => i) };
+  check('box select: indexed and written-out triangles take the same parts', J(bp.bodiesInBox([ind], I, cross.rect, 'crossing')) === J([1, 2, 3]));
+  const rows = [{ bodies: [1, 2] }, { bodies: [5] }];
+  check(
+    'box select: on a moving part a box takes no part another row holds, Ctrl takes out only the row’s own, and a box that changes nothing is no edit',
+    J(bp.boxForRow(rows, 0, [2, 3, 5, 6], false)) === J([3, 6]) && J(bp.boxForRow(rows, 0, [2, 3, 5], true)) === J([2]) && bp.boxForRow(rows, 0, [1, 5], false) === null && bp.boxForRow(rows, 1, [1, 2], true) === null,
+  );
+  // the editor's wiring (source pins): the way to turn the view while boxing, Escape, and one edit through `edits.pick`
+  const pv = readFileSync('src/robotImport/engine/preview.ts', 'utf8');
+  const ed = readFileSync('src/robotImport/ui/ImportEditor.tsx', 'utf8');
+  check(
+    'box select: while it is on the right button and two fingers turn the view, and off the view turns as before; a box is one edit through `edits.pick` (source pins)',
+    /\{ LEFT: null, MIDDLE: THREE\.MOUSE\.PAN, RIGHT: THREE\.MOUSE\.ROTATE \} : \{ \.\.\.turnMouse \}/.test(pv) &&
+      /\{ ONE: null, TWO: THREE\.TOUCH\.DOLLY_ROTATE \} : \{ \.\.\.turnTouch \}/.test(pv) &&
+      /const take = boxForRow\(motion, at, bodies, leaving\);/.test(ed) &&
+      /useState\(\{ model: !coarse, moving: false \}\)/.test(ed),
+  );
+}
+
+// ---- importer: part colours (`src/robotImport/partColors.ts`) -------------------------------------
+{
+  const pc = await import('../src/robotImport/partColors');
+  const geo = await import('../src/robotImport/geometry');
+  const em = await import('../src/robotImport/ui/editorModel');
+  const fb = await import('../src/robotImport/ui/foundSearch');
+  const dc = await import('../src/robotImport/ui/detailCarry');
+  const sf = await import('../src/robotImport/shareFile');
+  const eh = await import('../src/robotImport/ui/editorHistory');
+  type P = import('../src/robotImport/geometry').MeshPart;
+  type Setup = import('../src/robotImport/types').ImportSetup;
+  type Doc = import('../src/robotImport/ui/editorModel').EditorDoc;
+  const J = JSON.stringify;
+  check(
+    'part colors: a hex is read with or without its #, short or long, in any case, and nothing else is; every colour of a sweep comes back through linear RGB exactly',
+    pc.parseHex('#ABC') === '#aabbcc' && pc.parseHex(' 1a2b3c ') === '#1a2b3c' && ['#12345', 'red', '', '#1234567', '#gggggg', '__proto__'].every((h) => pc.parseHex(h) === null) &&
+      Array.from({ length: 256 }, (_, i) => `#${[i, 255 - i, (i * 7) & 255].map((x) => x.toString(16).padStart(2, '0')).join('')}`).every((h) => pc.linearToHex(pc.hexToLinear(h)) === h),
+  );
+  /** a part of one quad a body, indexed, with normals */
+  const part = (color: [number, number, number], bodies: number[]): P => ({
+    positions: new Float32Array(bodies.flatMap((b) => [b, 0, 0, b + 0.5, 0, 0, b + 0.5, 1, 0, b, 1, 0])),
+    indices: new Uint32Array(bodies.flatMap((_, k) => [0, 1, 2, 0, 2, 3].map((x) => x + 4 * k))),
+    normals: new Float32Array(bodies.flatMap(() => [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1])),
+    color,
+    name: 'p',
+    body: new Uint32Array(bodies.flatMap((b) => [b, b, b, b])),
+  });
+  /** every triangle as its body, colour and corners, sorted */
+  const soup = (ps: readonly P[], color = true): string =>
+    J(
+      ps
+        .flatMap((p) => {
+          const n = p.indices ? p.indices.length : p.positions.length / 3;
+          return Array.from({ length: n / 3 }, (_, t) => {
+            const v = [0, 1, 2].map((c) => (p.indices ? p.indices[3 * t + c] : 3 * t + c));
+            return J([v.map((k) => p.body![k]), color ? p.color : 0, v.map((k) => [...p.positions.subarray(3 * k, 3 * k + 3), ...(p.normals ? p.normals.subarray(3 * k, 3 * k + 3) : [])])]);
+          });
+        })
+        .sort(),
+    );
+  const file = [part([1, 1, 1], [1, 2, 3]), part([0.5, 0, 0], [4, 5]), part([0, 0, 1], [6])];
+  const red = pc.setColor(undefined, [5, 2, 4], '#ff0000');
+  const painted = pc.withColors(file, red);
+  check(
+    'part colors: a colour on bodies of several parts is one part, every triangle, normal and body id kept; a part left whole is itself, an emptied one goes; no colour is the parts themselves',
+    painted.length === 3 && soup(painted, false) === soup(file, false) && painted[1] === file[2] && J([...new Set(painted[2].body)]) === J([2, 4, 5]) && J(painted[2].color) === '[1,0,0]' &&
+      J([...new Set(painted[0].body)]) === J([1, 3]) && J(painted[0].color) === '[1,1,1]' &&
+      pc.withColors(file, undefined) === file && pc.withColors(file, []) === file && pc.withColors(file, [{ color: '#ff0000', bodies: [99] }]) === file,
+    J(painted.map((p) => [p.color, [...new Set(p.body)]])),
+  );
+  const bare = file.map((p) => ({ ...p, normals: null, positions: new Float32Array([...p.indices!].flatMap((v) => [...p.positions.subarray(3 * v, 3 * v + 3)])), body: new Uint32Array([...p.indices!].map((v) => p.body![v])), indices: null }));
+  check('part colors: parts written corner by corner, with no normals, are split the same way', soup(pc.withColors(bare, red), false) === soup(bare, false) && pc.withColors(bare, red).length === 3);
+  const blue = pc.setColor(red, [2], '#0000ff');
+  const many = Array.from({ length: pc.PART_COLORS_MAX }, (_, i) => i).reduce<ReturnType<typeof pc.setColor>>((l, i) => pc.setColor(l, [i], `#0000${(i + 16).toString(16)}`), undefined);
+  check(
+    'part colors: a body has one colour, the last one given; its file’s back takes it out, the last one drops the list; the same colour again is no change; the list stops at its cap, where a colour already used still lands',
+    J(red) === J([{ color: '#ff0000', bodies: [2, 4, 5] }]) && J(blue) === J([{ color: '#ff0000', bodies: [4, 5] }, { color: '#0000ff', bodies: [2] }]) && pc.setColor(red, [2, 5], '#ff0000') === red &&
+      pc.setColor(red, [2, 4, 5], null) === undefined && pc.setColor(undefined, [1], null) === undefined &&
+      pc.bodyColor(file, 2, blue) === '#0000ff' && pc.bodyColor(file, 1, blue) === '#ffffff' && pc.bodyColor(file, 99, blue) === null &&
+      many!.length === pc.PART_COLORS_MAX && pc.setColor(many, [50], '#ffffff') === many && pc.colorsFull(many, [50], '#ffffff') && !pc.colorsFull(many, [0], '#ffffff') && pc.setColor(many, [50], '#000010')!.length === pc.PART_COLORS_MAX,
+  );
+  // the document: what a colour may not touch
+  const base: Setup = geo.defaultImportSetup();
+  const doc = { setup: base, spec: {}, mech: null, readId: 1 } as unknown as Doc;
+  const c1 = em.colorBodies(doc, [2, 4, 5], '#ff0000');
+  check(
+    'part colors: a colour measures and searches nothing (orientation, search basis), goes with neither a saved robot nor a share file, and File colors is the document without the field',
+    J(c1.setup.colors) === J(red) && geo.orientKey(c1.setup) === geo.orientKey(base) && fb.basisKey(c1) === fb.basisKey(doc) && !('colors' in em.savedSetup(c1.setup)) && !('colors' in sf.setupAsStored(c1.setup)) &&
+      J(em.resetColors(c1)) === J(doc) && em.resetColors(doc) === doc && em.colorBodies(c1, [2], '#ff0000') === c1 && em.colorBodies(doc, [2], null) === doc,
+  );
+  // a file that names colours (another player's, or hostile): read without them, whatever they are
+  const hostile = [
+    [{ color: 'url(x)', bodies: [1] }],
+    { __proto__: { x: 1 }, constructor: '#ff0000' },
+    Array.from({ length: 5000 }, (_, i) => ({ color: '#ff0000', bodies: [i] })),
+    'x',
+  ];
+  check('part colors: a setup read from a file has none, whatever the file says', hostile.every((colors) => !('colors' in sf.coerceImportSetup(JSON.parse(J({ ...base, colors }))))) && !('x' in {}));
+  // undo and redo
+  const h0 = eh.emptyHistory<Doc>();
+  const h1 = eh.record(h0, doc, { label: 'color' }, 0);
+  const un = eh.undoDoc(c1, h1, 1);
+  const re = un && eh.redoDoc(un.doc, un.history, 2);
+  check('part colors: one undo step, and redo gives the colours back', !!un && !un.doc.setup.colors && J(re?.doc.setup.colors) === J(red), J([un, re]));
+  // a Detail change: body 3 is not in Light, 5 and 6 are one body there (15), 1 and 2 are 11 and 12
+  type Box = import('../src/robotImport/ui/detailCarry').BodyBox;
+  const bx = (x: number, s = 1): Box => ({ c: [x, 0, 0], e: [s, s, s] });
+  const read = (at: number, m: [number, Box][]) => ({ at, ids: m.map(([id]) => id), box: Float64Array.from(m.flatMap(([, b]) => [...b.c, ...b.e])) });
+  const full = read(0, [[999, bx(50, 100)], [1, bx(10)], [2, bx(20)], [3, bx(30, 0.2)], [5, { c: [40, 0, 0], e: [1, 1, 1] }], [6, { c: [41, 0, 0], e: [1, 1, 1] }]]);
+  const light = read(250000, [[1999, bx(50, 100)], [11, bx(10.02)], [12, bx(20.02)], [15, { c: [40.5, 0, 0], e: [2, 1, 1] }]]);
+  const reads = [full, light];
+  const go = (s: Setup, E: number, home = false): Setup => ({ ...dc.carryDetail(s, { D: s.triBudget, E, key: home ? `k${E}` : null, mapOf: (a) => dc.detailMap(reads.find((x) => x.at === a)!, reads.find((x) => x.at === E)!) }), triBudget: E });
+  const land = (s: Setup): Setup => dc.stampSeen(dc.ownChanged(s));
+  const cols = (s: Setup): string => J((s.colors ?? []).map((c) => [c.color, c.bodies]));
+  const paint = (s: Setup, b: number[], hex: string | null): Setup => em.colorBodies({ ...doc, setup: s }, b, hex).setup;
+  const found = (D: number) => ({ motion: [], foundMotion: { motion: [], ask: { key: `k${D}` } } });
+  for (const home of [false, true]) {
+    const way = home ? 'with the list as found the same' : 'with a new search';
+    const at0: Setup = { ...base, triBudget: 0, ...found(0), colors: [{ color: '#ff0000', bodies: [1, 3, 5] }, { color: '#00ff00', bodies: [6] }] };
+    const l = land(go(at0, 250000));
+    const back = go(l, 0, home);
+    check(`part colors: a Detail change carries them by position and back exactly, a part gone there and one half of a merged pair too (${way})`, cols(l) === J([['#ff0000', [11]], ['#00ff00', []]]) && cols(back) === cols(at0) && dc.readsNamed(l).has(0), J([l.colors, back.colors]));
+    // changed there: what was changed is, what was not is as it was
+    const edited = land(paint(paint(l, [12, 15], '#0000ff'), [11], null));
+    const b2 = go(edited, 0, home);
+    check(`part colors: a colour given or taken out at the other Detail is so here too, over one that was waiting (${way})`, cols(b2) === J([['#ff0000', [3]], ['#0000ff', [2, 5, 6]]]), J(b2.colors));
+    const third = go(land(b2), 250000, home);
+    check(`part colors: ...and once more over: the same as it was left there (${way})`, J((third.colors ?? []).filter((c) => c.bodies.length).map((c) => [c.color, c.bodies])) === J([['#0000ff', [12, 15]]]), J(third.colors));
+  }
+  check('part colors: a deleted part keeps its colour for Restore all; nothing of a colour names a body after a new file is read', J(em.deleteBodies(c1, [2], false).setup.colors) === J(red) && em.readSetup(c1.setup, {}).colors === undefined);
+}
+
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

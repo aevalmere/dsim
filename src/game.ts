@@ -80,7 +80,6 @@ import { beamRide } from './games/chain/beams';
 import { robotsEnabled } from './sim/match';
 import { ReplayRecorder, worldResult, type Replay, type ReplayResult } from './sim/replay';
 import { netScore, PaceCurveRecorder, type PaceCurve } from './ui/pace/curve';
-import { eventLineUntil } from './ui/eventLine';
 import { MATCH_SETTLE_MAX_S, newSettleClock, settleStep } from './sim/settle';
 import { practiceSaveDecision } from './replaySavePolicy';
 import { readRenderStats } from './perfStats';
@@ -91,6 +90,7 @@ import { actionMode, effectiveBindings, type ControlBindings } from './input/bin
 import { Renderer } from './render/renderer';
 import { MatchAudio } from './audio';
 import { CardLedger, PenaltyCuePlayer, pinViews, type FedEvent, type PinView } from './penaltyFeed';
+import { ToastFeed, type Toast } from './toastFeed';
 import { cardSubject } from './sim/penaltyLog';
 import type { MatchResultInfo, NetSession, NetStatus, Snapshot } from './net/session';
 import { fromSeat, localizeCommand } from './net/protocol';
@@ -99,7 +99,7 @@ import { LeadController } from './net/leadControl';
 import { REMOTE_SMOOTH_HALFLIFE, blendPose, followDrawn, nearDrawWeight, type Pose } from './net/contactDraw';
 import { FULL_RESYNC_EVERY, cmdsAgree, digestsAgree, worldDigest, type WorldDigest } from './net/worldDigest';
 import { clamp } from './math';
-import type { RecordRankInfo } from './net/protocol';
+import type { EloDelta, RecordRankInfo } from './net/protocol';
 
 /** online, how long after the buzzer (wall seconds) to stop waiting for the server's final score
  *  and say it never came: the longest honest settle, plus room for a slow network */
@@ -209,14 +209,6 @@ const actionTick = (t: number): number => Math.round(t / C.SIM_DT);
 const lerpAngle = (a: number, b: number, t: number): number =>
   a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t;
 
-export interface Toast {
-  id: number;
-  text: string;
-  at: number; // performance.now() ms
-  /** when it is taken away, the fade included (`eventLineUntil`) */
-  until: number;
-}
-
 /** one driver's overall-ELO change on the results screen (ranked matches only) */
 export interface EloResultRow {
   robotId: number;
@@ -230,6 +222,8 @@ export interface EloResultRow {
   /** games on this board AFTER the match — the standings badge needs it to know
    *  whether the player is still in placements (see src/ranks.ts) */
   games: number;
+  /** ranked decay this match won back, or why it did not (`EloDelta.decay`) */
+  decay?: EloDelta['decay'];
 }
 
 /** one driver's pre-match intro card (ranked matches only) */
@@ -468,6 +462,8 @@ export interface HudSnapshot {
   /** can park mode be TURNED ON right now (endgame or free drive)? drives the
    * HUD hint so the driver knows why the button isn't doing anything yet */
   canPark: boolean;
+  /** another robot on this alliance, so there is somebody to pass to */
+  partner: boolean;
   gateOpen: boolean;
   /** true when the OPPONENT is the one holding this gate open (`penalties.gateCulprit`) —
    * drives the gate icon's red "forced" state vs. green "own alliance opened it". */
@@ -538,8 +534,8 @@ export class GameController {
   private lastT = 0;
   private acc = 0;
   private lastCmd: RobotCommand | null = null;
-  private toasts: Toast[] = [];
-  private toastId = 0;
+  /** the event log's lines: grouped and capped in `src/toastFeed.ts` */
+  private readonly toasts = new ToastFeed();
   private disposed = false;
   private prevPhase: MatchPhase;
   private warningPlayed = false;
@@ -1206,9 +1202,9 @@ export class GameController {
     this.raf = requestAnimationFrame(this.loop);
   }
 
-  /** the turn screen is over the match (`GameView`) */
+  /** the turn screen, a touch screen's menu or the button editor is over the match (`GameView`) */
   private covered = false;
-  /** SOLO WAITS under the turn screen: nothing is stepped, recorded or timed until it is gone. An online
+  /** SOLO WAITS under them: nothing is stepped, recorded or timed until it is gone. An online
    *  match cannot wait, so there this changes nothing. */
   setCovered(on: boolean): void {
     this.covered = on;
@@ -2075,15 +2071,7 @@ export class GameController {
     // SOLO drains world.events directly; MULTIPLAYER drains netEvents (the de-duped
     // authoritative tail collected at reconcile), ignoring prediction/replay events.
     const drain = this.session ? this.netEvents : this.world.events;
-    // each for as long as it takes to read, and in turn (`eventLine.ts`): a foul line is the one place its
-    // reason is given
-    for (const e of drain) {
-      const at = performance.now();
-      this.toasts.push({ id: ++this.toastId, text: e, at, until: eventLineUntil(e, at, this.toasts[this.toasts.length - 1]?.until) });
-    }
-    // AT MOST FIVE: a sixth written while five are up takes the oldest off at once, before its time. Left so:
-    // dropping from the other end would lose a foul nobody had seen.
-    this.toasts = this.toasts.filter((x) => performance.now() < x.until).slice(-5);
+    for (const e of drain) this.toasts.push(e, this.penaltyViewer(), performance.now());
     drain.length = 0;
   }
 
@@ -2501,7 +2489,7 @@ export class GameController {
     // whatever is held across the change is dead until it is let go (`InputManager.suppressHeld`)
     this.input.suppressHeld();
     this.seedActionAudio();
-    this.toasts = [];
+    this.toasts.clear();
   }
 
   /**
@@ -3726,7 +3714,7 @@ export class GameController {
     this.disposePredictor();
     this.predictionMode = this.predictionPref;
     this.seedActionAudio();
-    this.toasts = [];
+    this.toasts.clear();
   }
 
   /**
@@ -3872,7 +3860,7 @@ export class GameController {
     this.parked = false;
     this.input.resetModes();
     this.seedActionAudio();
-    this.toasts = [];
+    this.toasts.clear();
   }
 
   /** REMATCH: SOLO only — rebuild locally with a fresh seed/motif. Multiplayer has
@@ -3951,6 +3939,7 @@ export class GameController {
         isLocal: d.robotId === this.localRobotId,
         provisional: d.games < need, // still in placements (games-based)
         games: d.games,
+        decay: d.decay,
       };
     });
     return rows.sort((a, b) => (a.alliance === b.alliance ? 0 : a.alliance === 'red' ? -1 : 1));
@@ -4025,6 +4014,7 @@ export class GameController {
         : null,
       parked: this.parkedNow(),
       canPark: this.canPark(),
+      partner: w.robots.some((r) => r.alliance === a && r.id !== this.localRobotId),
       gateOpen: goal.gateOpen,
       gateForced: w.penalties.gateCulprit[a] !== null,
       rampCount: w.balls.filter(
@@ -4041,7 +4031,7 @@ export class GameController {
         (this.session.status().failed ||
           (this.matchOverAt !== null &&
             performance.now() - this.matchOverAt > RESULT_LOST_AFTER_S * 1000)),
-      toasts: [...this.toasts],
+      toasts: this.toasts.shown(performance.now()),
       net: this.session ? this.session.status() : null,
       spectators: this.session?.spectatorCount?.() ?? 0,
       rematch: this.rematchTally(),

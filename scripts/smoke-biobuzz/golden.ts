@@ -50,16 +50,29 @@ const GOLDEN: Record<number, Record<string, string[]>> = {
     // under the roller line. Stamped 17, the 2v2 scene lands on the row it had. The 3D solo did not move.
     // `SIM_PATCH` 21 (2026-12-26): every launcher stands whole on the deck, so launch points moved. The rule has no
     // gate, so every row here was re-pinned. With only the old launch points put back, all six 2D rows returned.
-    'biobuzz 2v2 (2d)': ['b6de866d418a04c1', '377c41aa087be576', '95ab134e6456a841', '8b4d45c657ff943a', 'cc8924d7d99086d2', '9fd93432e363ecd1'],
-    'biobuzz 2v2 (2d) @ patch 17': ['b6de866d418a04c1', 'a7ec9a1a9153ddab', '86044352433e5d69', 'd5a63a84c6ee8623', '836c154688c129a1', '29bd692a94c9a78a'],
-    'biobuzz 2v2 (2d) @ patch 16': ['23608f2f3842829d', '6351f0b44ce433f8', '47ebda2519ada4e4', '17dabf519a4ceb76', '2baf49a550b6170f', '6a477908efc95046'],
-    'biobuzz 2v2 (2d) @ patch 15': ['5a66267682c32b9d', 'fbddc20db9715262', 'bf4a3e2405c13086', '3c9f300d76d11b26', '21093ec22a31fa12', '61c760e1a28ad32b'],
-    'biobuzz 2v2 (2d) @ patch 12': ['5a66267682c32b9d', 'fbddc20db9715262', 'bf4a3e2405c13086', '3c9f300d76d11b26', '21093ec22a31fa12', '61c760e1a28ad32b'],
-    'biobuzz 2v2 (2d) @ patch 9': ['5a66267682c32b9d', 'cf83df3099ac1ec8', '6063ff23ef6457e6', '0095a6a6ca3daa8b', '4a09a611673520d7', '80c3052c07add69d'],
+    // `SIM_PATCH` 22 (2026-12-27): a double turret has a lip over the intake, so it stands where it was asked to, and a
+    // single turret for both elements has the NECTAR head, on a deck 0.85 in lower. No gate, so the 2D rows, which carry
+    // both, were re-pinned; the 3D solo carries neither and did not move.
+    // `SIM_PATCH` 23 (2026-12-28): the 2D intake is folded for the start too, so robots are seated nearer the wall. No
+    // gate. With the intakes held down the scene lands on the row it had, '@ intake down', and so does every stamped row.
+    // `SIM_PATCH` 25 (2026-12-28): a brief push of an opponent's NECTAR is bulldozing (G408). Only penalty state moves;
+    // `fixed.ts` pins the physics apart from it. Stamped 24, the scene still lands on the row it had.
+    // `SIM_PATCH` 26 (2026-12-28): a robot over the size rules is trimmed, and the scene's Forager is 14 in long, not 15. No
+    // gate, so every 2D row was re-pinned; the StarterBot of the 3D solo is the size it was.
+    'biobuzz 2v2 (2d)': ['e73f4f09835c2a5a', '27f64560727c9c70', '9d19f1a53e220eed', 'd64c33f037509580', '3d1bfd2739841cd6', 'a15d7365ecffd994'],
+    'biobuzz 2v2 (2d) @ patch 24': ['e73f4f09835c2a5a', 'ca9dfa55fb95560b', 'd5a4bf253edd92fd', 'e4914c7d9db812e8', '9a7617d8fb76888e', '899bbd351320f3a4'],
+    'biobuzz 2v2 (2d) @ intake down': ['ec629ae50170c3db', 'dd42346db5c48c39', '6a25e70a06139728', 'a431b847689371f0', '722396467768f8bf', 'd5f347c019f56911'],
+    'biobuzz 2v2 (2d) @ patch 17': ['ec629ae50170c3db', 'c75565f8d508714b', 'c48a9f9dea1a8660', '3f579555e0d0e90a', '3677df43f3cc10f8', '8edfc9d67800c633'],
+    'biobuzz 2v2 (2d) @ patch 16': ['43bd74131866b068', '2dc48f89640e8d93', '5b27ef4f245f4ee3', '0d8976615481ee74', '3a1c2b2c3cf4c106', '3782b1ecc51b4587'],
+    'biobuzz 2v2 (2d) @ patch 15': ['13f8e8166bdb3f37', '4d4b2e698c129d85', 'fb2edbd35e94c4af', '6baca8c16e5b810b', 'b03ea96fd3e60db4', '5b053fe62ce625a0'],
+    'biobuzz 2v2 (2d) @ patch 12': ['13f8e8166bdb3f37', '4d4b2e698c129d85', '77ff744810034722', 'db39f8e3cf376b14', '44bae5e5b5c16cef', 'b181a98659df92ee'],
+    'biobuzz 2v2 (2d) @ patch 9': ['13f8e8166bdb3f37', 'ed7d0f0a15ffa7f4', '11b1d4f31a150669', '46d59dcdd8d91f09', 'fabda89ee79a211f', 'cc7f3502e2e7fe25'],
     // `SIM_PATCH` 20 (2026-12-26): the 3D robot starts with its intake folded, so with no intake out in front of
     // it for the first ticks, and lifts it when its four preloaded POLLEN leave no room. The rule has no gate; with
     // the intake held down the scene still lands on the row it had, which is '@ intake down'.
-    'biobuzz solo (3d)': ['a239d1bccdc2451a', '44e235b7a46814d7', '3a856df47903264a'],
+    // `SIM_PATCH` 24 (2026-12-28): the StarterBot's intake is bolted on, so this is the '@ intake down' row now. No gate.
+    // With every intake folding again it lands on the row it had (a239d1bccdc2451a 44e235b7a46814d7 3a856df47903264a).
+    'biobuzz solo (3d)': ['27a3b3c27b32c55c', 'e12f9c74a7155f49', '10d4acf24b9d3603'],
     'biobuzz solo (3d) @ intake down': ['27a3b3c27b32c55c', 'e12f9c74a7155f49', '10d4acf24b9d3603'],
     'biobuzz solo (3d) @ patch 16': ['d860a0b0ad95d853', '8e848e3749205423', '372d3bfa9ffebddd'],
   },
@@ -109,7 +122,7 @@ export function goldenChecks(check: Check): void {
       every: 400,
     },
     {
-      name: 'biobuzz 2v2 (2d) @ patch 17',
+      name: 'biobuzz 2v2 (2d) @ patch 24',
       game: 'biobuzz',
       build: () =>
         armed(
@@ -119,6 +132,43 @@ export function goldenChecks(check: Check): void {
             setup(2, 'blue', preset(2), 1),
             setup(3, 'red', preset(3), 1),
           ]),
+        ),
+      patch: 24,
+      step: biobuzzStep,
+      command: bbCommand,
+      ticks: 2400,
+      every: 400,
+    },
+    {
+      // (stamped 24 so the row stays the one patch 23 was checked against)
+      name: 'biobuzz 2v2 (2d) @ intake down',
+      game: 'biobuzz',
+      build: () =>
+        armed(
+          intakeStaysDown(createBiobuzzWorld('match', 31, [
+            setup(0, 'blue', preset(0), 0),
+            setup(1, 'red', preset(1), 0),
+            setup(2, 'blue', preset(2), 1),
+            setup(3, 'red', preset(3), 1),
+          ])),
+        ),
+      patch: 24,
+      step: biobuzzStep,
+      command: bbCommand,
+      ticks: 2400,
+      every: 400,
+    },
+    {
+      name: 'biobuzz 2v2 (2d) @ patch 17',
+      game: 'biobuzz',
+      build: () =>
+        armed(
+          intakeStaysDown(createBiobuzzWorld('match', 31, [
+            setup(0, 'blue', preset(0), 0),
+            setup(1, 'red', preset(1), 0),
+            setup(2, 'blue', preset(2), 1),
+            setup(3, 'red', preset(3), 1),
+          ])),
         ),
       patch: 17,
       step: biobuzzStep,
@@ -131,12 +181,12 @@ export function goldenChecks(check: Check): void {
       game: 'biobuzz',
       build: () =>
         armed(
-          createBiobuzzWorld('match', 31, [
+          intakeStaysDown(createBiobuzzWorld('match', 31, [
             setup(0, 'blue', preset(0, false), 0),
             setup(1, 'red', preset(1, false), 0),
             setup(2, 'blue', preset(2, false), 1),
             setup(3, 'red', preset(3, false), 1),
-          ]),
+          ])),
         ),
       patch: 16,
       step: biobuzzStep,
@@ -149,12 +199,12 @@ export function goldenChecks(check: Check): void {
       game: 'biobuzz',
       build: () =>
         armed(
-          createBiobuzzWorld('match', 31, [
+          intakeStaysDown(createBiobuzzWorld('match', 31, [
             setup(0, 'blue', preset(0, false), 0),
             setup(1, 'red', preset(1, false), 0),
             setup(2, 'blue', preset(2, false), 1),
             setup(3, 'red', preset(3, false), 1),
-          ]),
+          ])),
         ),
       patch: 15,
       step: biobuzzStep,
@@ -167,12 +217,12 @@ export function goldenChecks(check: Check): void {
       game: 'biobuzz',
       build: () =>
         armed(
-          createBiobuzzWorld('match', 31, [
+          intakeStaysDown(createBiobuzzWorld('match', 31, [
             setup(0, 'blue', preset(0, false), 0),
             setup(1, 'red', preset(1, false), 0),
             setup(2, 'blue', preset(2, false), 1),
             setup(3, 'red', preset(3, false), 1),
-          ]),
+          ])),
         ),
       patch: 9,
       step: biobuzzStep,
@@ -185,12 +235,12 @@ export function goldenChecks(check: Check): void {
       game: 'biobuzz',
       build: () =>
         armed(
-          createBiobuzzWorld('match', 31, [
+          intakeStaysDown(createBiobuzzWorld('match', 31, [
             setup(0, 'blue', preset(0, false), 0),
             setup(1, 'red', preset(1, false), 0),
             setup(2, 'blue', preset(2, false), 1),
             setup(3, 'red', preset(3, false), 1),
-          ]),
+          ])),
         ),
       patch: 12,
       step: biobuzzStep,

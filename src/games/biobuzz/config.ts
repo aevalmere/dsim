@@ -54,11 +54,13 @@ import {
   bbIntakeMountOf,
   bbShooterEdgeOf,
   edgeGeom,
+  type BbEdge,
+  bbIntakeEdges,
 } from './mounts';
-import { BB_TUBE_FLANGE, BB_TUBE_INSET, bbBodyPlan, bbDumperStand, bbFitBuild, bbFitFloor, bbTubeBase, turretLocal } from './deck';
+import { BB_TUBE_FLANGE, BB_TUBE_INSET, bbBodyPlan, bbDumperStand, bbFitBuild, bbFitCeil, bbFitFloor, bbTubeBase, turretLocal } from './deck';
 // `mechs.ts` is a LEAF over `types` + `mounts`, so this import adds no cycle — the same reason
 // `mounts.ts` itself is safe to import here.
-import { type BbIntakeKind, bbLauncherOf, bbLiftOf, bbResolveMount2 } from './mechs';
+import { type BbIntakeKind, bbHeadSize, bbIntakeKindOf, bbLauncherOf, bbLiftOf, bbRampMouth, bbResolveMount2 } from './mechs';
 // THE FIELD'S DIMENSIONS ARE GENERATED FROM THE CAD, NOT TYPED HERE (owner ruling, 2026-09-18:
 // "the CAD is authoritative for dimensions"). `fieldDims.gen.ts` is written by `npm run
 // field-cad` out of `public/models/biobuzz/field-measurements.json`, and its header states the
@@ -366,6 +368,20 @@ export const BB_HIVE_TAGS: Record<Alliance, { north: readonly number[]; south: r
   red: { north: [30, 31, 32, 33], south: [34, 35, 36, 37] },
   blue: { north: [42, 43, 44, 45], south: [38, 39, 40, 41] },
 };
+
+/**
+ * THE APRILTAG CLUSTER LAYOUT — §9.9 Fig 9-15 (p75, TU08), dimensions as printed (the drawing
+ * itself is "not to scale"). Used by the 3D sticker (`renderFieldGlb.ts`).
+ *
+ * Across the CELL, each tag's centre from the cluster centreline, ids ascending left to right
+ * seen from below: 2.75 in and 6.5 in either side (pairs 3.75 in apart, 5.5 in between the
+ * inner two). FIRST's printable sticker (`/ftc/field/apriltag-art`) and the FTC SDK's
+ * `AprilTagGameDatabase` have the same numbers.
+ */
+export const BB_TAG_ACROSS_IN: readonly number[] = [-6.5, -2.75, 2.75, 6.5];
+/** the tag row's centreline is 2.75 in above the Reference Hole centreline (Fig 9-15), and the
+ *  holes sit on the sticker's bottom edge, the edge toward the field centre */
+export const BB_TAG_ROW_ABOVE_HOLES_IN = 2.75;
 
 /** which CELL faces UP at staging (§10.3.1, Fig 10-2 p83): each HIVE is tilted so the cell
  * that points at a FLOWER is DOWN, which puts red's south cell and blue's north cell up. */
@@ -1234,14 +1250,17 @@ export function bbSideRollerMount(tip: number, x: number, y: number, e: number):
   const s = Math.sign(e);
   const r = BB_SIDE_ROLLER_BOSS_R;
   const p: [number, number][] = [
-    [tip - 0.42, e],
+    // (a tab back along the side plate's foot, under it and just outside it)
+    [tip - 1, e + s * 0.24],
+    [tip - 1, e - s * 0.1],
+    [tip - 0.42, e - s * 0.1],
     [tip - 0.42, y - s * 1.1],
     [tip - 0.05, y - s * 1.1],
     [x + r * 0.3, y - s * r * 0.95],
     [x + r * 0.95, y - s * r * 0.3],
     [x + r * 0.95, y + s * r * 0.3],
     [x + r * 0.3, y + s * r * 0.95],
-    [tip - 0.05, e],
+    [tip - 0.05, e + s * 0.24],
   ];
   return s > 0 ? p.reverse() : p;
 }
@@ -2533,6 +2552,21 @@ export function bbHead(which: 0 | 1): BbHeadDims {
   return which === 1 ? BB_HEAD_NECTAR : BB_HEAD_POLLEN;
 }
 
+/**
+ * WHERE A TOPSPIN HEAD'S WHEEL STANDS, turret frame: `x` ahead of the feed's axis, `z` over the tiles. The wheel is over
+ * the element and does not move; an element coming up the axis bends forward over a corner `BB_TOP_TURN` in from it, meets
+ * the wheel `BB_TOP_ENTRY` round from straight under it, and is carried round between the wheel and a guide to where the
+ * guide ends, which is what tilts (Polaris 2026 and Talos 25070 both build it so).
+ */
+export const BB_TOP_ENTRY = (33 * Math.PI) / 180;
+export const bbTopTurn = (H: BbHeadDims): number => H.elemR + 0.12;
+export const BB_TOP_RISE = 0.1;
+const [TOP_SIN, TOP_COS] = [dsin(BB_TOP_ENTRY), dcos(BB_TOP_ENTRY)];
+export const bbTopWheelAt = (H: BbHeadDims): { x: number; z: number } => ({
+  x: bbTopTurn(H) * (1 - TOP_SIN) - H.pathR * TOP_SIN,
+  z: BB_TURRET_PLATE_TOP_Z + BB_TOP_RISE + bbTopTurn(H) * TOP_COS + H.pathR * TOP_COS,
+});
+
 /** the POLLEN head's channel, in inches — the 2D sprite's, and the one number the rest of the
  * app means when it says "the launcher's plate gap". The 3D scene reads `BbHeadDims.plateGap`
  * per head instead, because a NECTAR channel is 0.8 in wider. */
@@ -2626,11 +2660,11 @@ export const BB_MAX_WIDTH = ROBOT_MAX_SIZE;
  *      • front / back → one reach off the LENGTH
  *      • front+back   → TWO reaches off the LENGTH (a sweeper on each end)
  *      • side         → TWO reaches off the WIDTH (a sweeper on each flank)
- *    THE BOX TUBE COUNTS TOO. Its placement point (`bbPlacePointLocal`) sits `BB_PLACE_REACH`
- *    past the footprint along the tube's mount direction, and the tube is the structure that
- *    reaches it, so it occupies that much of the envelope: an END mount off the length, a
- *    FLANK mount off the width, and a CORNER mount its diagonal's component off BOTH. It used
- *    to be left out, which let the builder offer a maxed chassis whose tube poked past R105.
+ *    THE BOX TUBE COUNTS TOO, by the claw's drawn reach (`BB_TUBE_OUT`): an END mount off the
+ *    length, a FLANK mount off the width, a CORNER mount off BOTH. So do side rollers and a
+ *    lowered FLOWER ramp (`bbEnvelopeReach`), and a turret's swing (`legal.ts`).
+ *    R102 COUNTS TOO, since 2026-12-28: the ceiling is the biggest chassis that STARTS inside
+ *    18 x 18 with its intake folded and its launcher where it is (`bbFitCeil`, `legal.ts`).
  *    NOT floored to the minimum on purpose: when the deployed sweepers leave nothing legal
  *    the max drops BELOW the min, and `bbMountFits` is what reports that combination as
  *    impossible. Flooring here would instead hand back a robot that overruns the prism.
@@ -2653,8 +2687,8 @@ export const BB_MAX_WIDTH = ROBOT_MAX_SIZE;
  * raw length and width across to `coerceBiobuzzSpec`, so this is the only size clamp a BIOBUZZ
  * spec meets, and the builder never offers a size the coercer refuses.
  *
- * ⚠️ THE PRISM-DERIVED MAXIMUMS ARE FLOORED TO `BB_SIZE_STEP`. A corner Box Tube reaches
- * `BB_PLACE_REACH · √½` (1.669…) along each axis, so `18 − reach` is 16.331227996399747, and the
+ * ⚠️ THE PRISM-DERIVED MAXIMUMS ARE FLOORED TO `BB_SIZE_STEP`. A corner Box Tube's reach was taken as
+ * `BB_PLACE_REACH · √½` (1.669…) along each axis, so `18 − reach` was 16.331227996399747, and the
  * coercer clamped a chassis to exactly that, which the builder printed as a 15-digit width
  * (owner report, 2026-09-13). Flooring keeps the limit inside the prism, keeps coercion
  * idempotent, lands every clamped size on the slider's own grid, and re-coerces a robot already
@@ -2670,7 +2704,9 @@ export function bbSizeLimits(spec: RobotSpec): {
   if (spec.imported) return limits;
   // ...and no smaller than some placing of its launcher and Box Tube fits on
   const floor = bbFitFloor(spec, { length: limits.minLength, width: limits.minWidth });
-  return { ...limits, minLength: floor.length, minWidth: floor.width };
+  // ...and no bigger than it is legal at (`legal.ts`)
+  const ceil = bbFitCeil(spec, { length: limits.maxLength, width: limits.maxWidth });
+  return { minLength: floor.length, minWidth: floor.width, maxLength: ceil.length, maxWidth: ceil.width };
 }
 /** ...the prism's own half of it: what R105 leaves, whatever the chassis has to carry */
 export function bbPrismLimits(spec: RobotSpec): { minLength: number; maxLength: number; minWidth: number; maxWidth: number } {
@@ -2681,25 +2717,28 @@ export function bbSizeGrid(spec: Pick<RobotSpec, 'sandbox'>): number {
   return spec.sandbox ? SANDBOX_LIMITS.size.step : BB_SIZE_STEP;
 }
 
+/** how far past the chassis the Box Tube's claw reaches with the arm out at a flower (in), over an edge and over
+ * each edge of a corner. Drawn and measured: the jaws close round the bore, past the placement point itself */
+export const BB_TUBE_OUT = { edge: 2.85, corner: 2.9 } as const;
+
 /**
- * How far past the CHASSIS box this build's deployed structure reaches along each chassis
- * axis, in total over both ends of that axis (in): sweepers plus the Box Tube. The one
- * description of "what R105 has to contain besides the frame", shared by `bbSizeLimits` and
- * the smoke lane, so the envelope and the check against it cannot measure different robots.
+ * HOW FAR PAST THE CHASSIS EACH SIDE OF THIS BUILD REACHES WITH EVERYTHING OUT (in): its intake, side rollers and
+ * all, the FLOWER ramp down, and the Box Tube's arm. The one description of "what R105 has to contain besides the
+ * frame", shared by the size limits and `legal.ts`, which adds a turret's swing to it.
  */
-export function bbEnvelopeReach(spec: RobotSpec): { length: number; width: number } {
-  const reach = INTAKE_PRESETS[spec.intake].reach;
-  const mount = bbIntakeMountOf(spec);
-  const ends = mount === 'front' || mount === 'back' ? 1 : mount === 'frontback' ? 2 : 0;
-  const flanks = mount === 'side' ? 2 : 0;
+export function bbEnvelopeReach(spec: RobotSpec): Record<BbEdge, number> {
+  const out: Record<BbEdge, number> = { front: 0, back: 0, left: 0, right: 0 };
+  const reach = bbIntakeReach(spec) + bbArchetypeWallExtra(bbIntakeKindOf(spec));
+  const ramp = bbRampMouth(spec);
+  for (const e of bbIntakeEdges(bbIntakeMountOf(spec))) out[e] = reach + (e === ramp ? BB_RAMP_OUT : 0);
   const lift = bbLiftOf(spec);
-  // `Math.abs` of the exact unit vector: 1 on the axis an edge mount points along, 0 on the
-  // other, and SQRT1_2 on both for a corner, which is where a diagonal tube's tip actually is.
-  const tube = lift ? MOUNT_DIR[lift.mount] : { x: 0, y: 0 };
-  return {
-    length: ends * reach + Math.abs(tube.x) * BB_PLACE_REACH,
-    width: flanks * reach + Math.abs(tube.y) * BB_PLACE_REACH,
-  };
+  if (lift) {
+    const d = MOUNT_DIR[lift.mount];
+    const far = d.x && d.y ? BB_TUBE_OUT.corner : BB_TUBE_OUT.edge;
+    if (d.x) out[d.x > 0 ? 'front' : 'back'] = Math.max(out[d.x > 0 ? 'front' : 'back'], far);
+    if (d.y) out[d.y > 0 ? 'left' : 'right'] = Math.max(out[d.y > 0 ? 'left' : 'right'], far);
+  }
+  return out;
 }
 
 /** the Frame sliders' step (in) — and the grid a size LIMIT derived from the prism is floored to
@@ -2742,7 +2781,8 @@ function bbEnvelope(spec: RobotSpec): {
   lengthLong: boolean;
   prismFits: boolean;
 } {
-  const ext = bbEnvelopeReach(spec);
+  const far = bbEnvelopeReach(spec);
+  const ext = { length: far.front + far.back, width: far.left + far.right };
   // BIOBUZZ's own floor only (owner: 10 x 10 robots): DECODE's per-intake and swerve floors house a
   // funnel and corner modules that this game's sweeper does not have
   const minLength = spec.sandbox ? SANDBOX_LIMITS.size.min : BB_MIN_LENGTH;
@@ -2956,6 +2996,19 @@ export const BB_MASS_DUMPER = 3.5;
 /** a FIXED launcher (lb): a turret's flywheel, hood, motor and plates with no slew ring and no yaw
  * motor, plus its feeder. APPROX. */
 export const BB_MASS_FIXED = 3.5;
+/**
+ * ONE HEAD FOR BOTH ELEMENTS (lb): what a `turret` or a `fixed` launcher weighs on top of itself on a robot that
+ * takes POLLEN and NECTAR (owner, 2026-12-27: "Nectar+pollen single turret usually reuqires a lot more complex
+ * shooter that can handle both so there needs to be a weight penalty"). A 3.8 in throat that still grips a
+ * 2.75 in ball needs a wider wheel stack, a hood that follows it and a second, softer set of rollers.
+ *
+ * WHY 3. A double turret on the same feed only gains time: it empties a mixed hopper of four in 2 beats where
+ * one head takes 4, 0.15 s, and nothing on four of one kind. It pays for it in deck. At 0 the single was better
+ * at everything; at `BB_MASS_TURRET2` the double would weigh the same and be faster. At 3 the single is half a
+ * pound lighter and fits a smaller chassis, and the double shoots a mixed load sooner. A dumper throws its whole
+ * bucket whatever is in it, so it pays nothing. APPROX.
+ */
+export const BB_MASS_TWO_SIZE = 3;
 /** a BOX TUBE (lb): the three nested tubes (`BB_BOX_TUBE_SECTIONS`), the pivot plates, the
  * spool, the wrist servo and the claw. Offset lists its 2-stage Box Tube Slide Kit at about
  * 475 g (1.05 lb, 275 g of it moving); the wrist and claw take it to 1.5 (owner, 2026-09-24:
@@ -2982,6 +3035,11 @@ export const BB_MASS_BOX_TUBE = 1.5;
  * own floor, so a 19.5-lb floor put 23 off the grid and a 23.5-lb seed sat under a thumb at 24. */
 export const BB_MASS_STEP = 0.5;
 
+/** what this build's one head weighs extra for shooting both elements (`BB_MASS_TWO_SIZE`), 0 where it does not */
+export function bbTwoSizeMass(spec: RobotSpec): number {
+  return !spec.sandbox && bbLauncherOf(spec, BB_HOOD_DEFAULT_DEG).kind !== 'twinturret' && bbHeadSize(spec, 0) ? BB_MASS_TWO_SIZE : 0;
+}
+
 export function bbMassLimits(spec: RobotSpec): { min: number; max: number } {
   // a SANDBOX robot is weighed, not priced
   if (spec.sandbox) return { min: SANDBOX_LIMITS.massLb.min, max: SANDBOX_LIMITS.massLb.max };
@@ -2993,6 +3051,7 @@ export function bbMassLimits(spec: RobotSpec): { min: number; max: number } {
     edges * BB_MASS_SWEEPER_EDGE +
     (launcher.kind === 'dumper' ? BB_MASS_DUMPER : launcher.kind === 'fixed' ? BB_MASS_FIXED : BB_MASS_TURRET) +
     (launcher.kind === 'twinturret' ? BB_MASS_TURRET2 : 0) +
+    bbTwoSizeMass(spec) +
     (bbLiftOf(spec) ? BB_MASS_BOX_TUBE : 0);
   const max = DRIVETRAIN_LIMITS[spec.drivetrain]?.maxMass ?? DRIVETRAIN_LIMITS.mecanum.maxMass;
   return { min: Math.min(Math.round(raw * 100) / 100, max), max };
@@ -3116,7 +3175,7 @@ export function bbAnchorName(index: number, alliance: Alliance = 'blue'): string
   if (!p) return '-';
   const wall =
     alliance === 'blue' || p.wall === 'side' ? p.wall : p.wall === 'rear' ? 'audience' : 'rear';
-  return `${bbRoleLabel(bbAnchorCat(index), alliance)} · ${wall.toUpperCase()} WALL`;
+  return `${bbRoleLabel(bbAnchorCat(index), alliance)}, ${wall} wall`;
 }
 
 /** a field point, optionally with a heading (radians). What `bbMirror` maps. */
@@ -3242,8 +3301,9 @@ const BB_PRESET_BUILDS: readonly RobotSpec[] = [
     // Reaction's Hauler card verbatim, name and team line both. This build scores 63.6 over
     // eight seeds, the second best on the list.
     //   height: 15, low for the robot that pushes.
+    //   length: 14, what R102's 18 in leaves with the front intake folded against the dumper (`legal.ts`).
     name: 'Forager', teamName: 'Dumper · sweeps both ends, shifts to push', teamNumber: 0,
-    length: 15, width: 17, heightIn: 15, intake: 'sloped', massLb: 30.5, drivetrain: 'butterfly',
+    length: 14, width: 17, heightIn: 15, intake: 'sloped', massLb: 30.5, drivetrain: 'butterfly',
     driveRpm: 420, tankRpm: 300, flywheelInertia: 0, canSort: false,
     scoreMode: 'dumper',
     intakeMount: 'frontback', shooterMount: 'front',
@@ -3819,9 +3879,10 @@ export function bbMechEnvelopes(spec: RobotSpec, heightIn: number): BbMechEnvelo
     return out;
   }
   const t0 = turretLocal(spec, launcher.mount);
+  const big = bbHeadSize(spec, 0) === 1;
   // a FIXED launcher is the turret's head without its ring, at its edge cell (`turretLocal`), so
   // the turret's own cylinder bounds it at any hood angle
-  out.push({ what: launcher.kind === 'fixed' ? 'fixedShooter' : 'turret', cx: t0.x, cy: t0.y, r: BB3_TURRET_R, top: cap(BB3_TURRET_TOP_Z), bottom });
+  out.push({ what: launcher.kind === 'fixed' ? 'fixedShooter' : 'turret', cx: t0.x, cy: t0.y, r: big ? BB3_NECTAR_TURRET_R : BB3_TURRET_R, top: cap(big ? BB3_NECTAR_TURRET_TOP_Z : BB3_TURRET_TOP_Z), bottom });
   if (launcher.kind === 'twinturret') {
     const m2 = launcher.mount2 ?? bbResolveMount2(launcher.mount, undefined);
     const t1 = turretLocal(spec, m2);
@@ -4278,7 +4339,7 @@ export const PREDICT_MAX_TICKS = 40;
 export function bbBodyLift(spec: RobotSpec): number {
   if (spec.imported || spec.bbLowDeck) return 0;
   const kind = bbLauncherOf(spec, BB_HOOD_DEFAULT_DEG).kind;
-  const top = kind === 'dumper' ? BB3_DUMPER_TOP_Z : kind === 'twinturret' ? BB3_NECTAR_TURRET_TOP_Z : BB3_TURRET_TOP_Z;
+  const top = kind === 'dumper' ? BB3_DUMPER_TOP_Z : kind === 'twinturret' || bbHeadSize(spec, 0) ? BB3_NECTAR_TURRET_TOP_Z : BB3_TURRET_TOP_Z;
   return Math.max(0, bbDeployedHeightIn(spec) - top);
 }
 

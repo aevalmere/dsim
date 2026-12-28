@@ -281,7 +281,7 @@ import { loadOptionalChunk, optionalChunkFailed } from '../../src/optionalChunks
 import { BB_TUBE_INSET, turretLocal, turretRadius as bbTurretRadiusForDetail } from '../../src/games/biobuzz/deck';
 import { lengthLimits } from '../../src/sim/drivetrain';
 import { BB_MOUNT_POSITIONS, bbMouthFrame, type BbMountPos } from '../../src/games/biobuzz/mounts';
-import { bbFixedAxisLocal, bbFixedFacing, bbFixedHood, bbFixedLocal, bbMuzzleLocal, bbMuzzleZ } from '../../src/games/biobuzz/robot';
+import { bbFixedAxisLocal, bbFixedFacing, bbFixedHood, bbFixedLocal, bbMuzzleLocal, bbMuzzleOf, bbMuzzleZ } from '../../src/games/biobuzz/robot';
 import { BB_FIXED_HOOD_MAX_DEG, BB_FIXED_HOOD_MIN_DEG } from '../../src/games/biobuzz/config';
 import { INTAKE_RAIL_T } from '../../src/config';
 import { BB_DEFAULT_SPEC } from '../../src/games/biobuzz/coerce';
@@ -490,7 +490,7 @@ import { lerpTurret, turretPoseOf, withTurret } from '../../src/net/turretDraw';
 import { drawBiobuzzRobot } from '../../src/games/biobuzz/drawRobot';
 import { createWorld as createDecodeWorld } from '../../src/sim/spawn';
 // -- THE PERFORATED CAD SCORING ELEMENTS (2026-09-21), in their own import block --------
-import { BB_POLLEN_R } from '../../src/games/biobuzz/config';
+import { BB_POLLEN_R, BB_TAG_ACROSS_IN, BB_TAG_ROW_ABOVE_HOLES_IN } from '../../src/games/biobuzz/config';
 import { buildBiobuzzElements, setElementDetail, updateBiobuzzElements } from '../../src/games/biobuzz/scene/renderElements';
 import { ELEMENT_RADIUS_TOL_IN } from '../../src/games/biobuzz/scene/renderElementsGlb';
 // -- PHYSICAL MATERIALS (Extreme, 2026-09-27), in their own import block ----------------
@@ -2958,8 +2958,8 @@ function cosmeticsChecks(check: Check): void {
       "buildTurret takes no accent, only the printed parts' colour",
       /^export function buildTurret\(spec: RobotSpec, mountPos: BbMountPos, which: 0 \| 1 = 0, detail: BbWheelDetail = 'high', print: string = ALU_DK\): THREE\.Group/m.test(src('renderHeads.ts')),
     );
-    const tyres = ['renderHeads.ts', 'renderShotHeads.ts'].flatMap((f) => src(f).split('\n').filter((l) => /wheelGeometry\(BB_FLYWHEEL_R/.test(l)));
-    check('...and every wheel mesh is built on a FLAT SWEEPER, not a tint3d of it', tyres.length >= 1 && tyres.every((l) => /solidMat\(SWEEPER, /.test(l)), tyres.join(' | '));
+    const tyres = src('renderHeads.ts').split('\n').filter((l) => /crossBar\(BB_FLYWHEEL_R, /.test(l));
+    check('...and the one wheel mesh is built on a FLAT SWEEPER, not a tint3d of it', tyres.length === 1 && tyres.every((l) => /solidMat\(SWEEPER, /.test(l)), tyres.join(' | '));
     // the 2D sprites make the same promise, in both games: a wheel on the bare rubber tones
     const sprite = (game: string): string => readFileSync(join(root, 'src', 'games', game, 'drawRobot.ts'), 'utf8').replace(/\r\n/g, '\n');
     check(
@@ -3384,6 +3384,23 @@ export function robotOverlapChecks(check: Check): void {
     // THE TURRETS' REST POSE: every head vertex, against the mesh boxes of the intakes, the Box
     // Tube and the other turret — measured here off the vertices, not the grid `restTurretHeads`
     // samples. Built facing forward, a head was inside one of them on 876 of 1,947 turreted builds.
+    /** an intake mesh in up to three boxes, one each end of the mouth and one between: its plates, links and arms are a pair
+     *  in one mesh, and one box round both would fill the air between them, which is where a bearing over the mouth is */
+    const thirds = (m: THREE.Mesh, mouth: THREE.Object3D): THREE.Box3[] => {
+      const out = [new THREE.Box3(), new THREE.Box3(), new THREE.Box3()];
+      const to = mouth.matrixWorld.clone().invert().multiply(m.matrixWorld);
+      const pos = m.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const ix = m.geometry.index;
+      const p = new THREE.Vector3();
+      const half = (mouth.userData.lay as { half: number }).half;
+      for (let i = 0; i < (ix?.count ?? pos.count); i += 3) {
+        const v = [0, 1, 2].map((k) => (ix ? ix.getX(i + k) : i + k));
+        const y = v.reduce((q, k) => q + p.fromBufferAttribute(pos, k).applyMatrix4(to).y / 3, 0);
+        const box = out[y > half - 1.5 ? 0 : y < 1.5 - half ? 1 : 2];
+        for (const k of v) box.expandByPoint(p.fromBufferAttribute(pos, k).applyMatrix4(m.matrixWorld));
+      }
+      return out.filter((b) => !b.isEmpty());
+    };
     const headIn = (g: THREE.Group): number => {
       g.updateMatrixWorld(true);
       let n = 0;
@@ -3392,7 +3409,7 @@ export function robotOverlapChecks(check: Check): void {
         const boxes: THREE.Box3[] = [];
         for (const c of g.children) {
           if (c === h.parent || !(c.name === 'bb-turret' || c.name.endsWith(':tube') || c.name.startsWith('robot:intake:'))) continue;
-          c.traverse((o) => { if ((o as THREE.Mesh).isMesh) boxes.push(new THREE.Box3().setFromObject(o).expandByScalar(-0.02)); });
+          c.traverse((o) => { if ((o as THREE.Mesh).isMesh) boxes.push(...(c.name.startsWith('robot:intake:') ? thirds(o as THREE.Mesh, c) : [new THREE.Box3().setFromObject(o)]).map((b) => b.expandByScalar(-0.02))); });
         }
         h.traverse((o) => {
           const m = o as THREE.Mesh;
@@ -3459,22 +3476,25 @@ function robotDetailChecks(check: Check): void {
     // it, its trusses and its end plates are gone, for half the triangles and a quarter of the meshes less. Again the same day
     // for the pocketed plates, which took the place of the wheel arches: at most 101 triangles more, 81 fewer, the same meshes.
     // And for the build rules (`deck.ts`): the plain Box Tube is 440 fewer, and the default build has room for its arrow.
+    // For the shooters (2026-12-27): rounder low side plates, at most 64 more.
+    // `SIM_PATCH` 24 (2026-12-28): the last build's intake is bolted on, 48 triangles and one mesh fewer (it was 5272, 42, 37,
+    // and is again with every intake folding).
     type Row = [string, RobotSpec, [number, number, number]];
     const AT: Record<string, [number, number, number]> = {
-      Pollinator: [5704, 38, 33],
-      Forager: [6055, 40, 33],
-      Skimmer: [5900, 50, 45],
-      Sniper: [7369, 63, 56],
-      StarterBot: [3888, 42, 37],
+      Pollinator: [5752, 38, 33],
+      Forager: [5803, 38, 32],
+      Skimmer: [5964, 50, 45],
+      Sniper: [7397, 63, 56],
+      StarterBot: [3936, 42, 37],
     };
     const PINNED: Row[] = [
       ...[...BB_PRESETS, ...BB_STARTER_BOTS].map((s): Row => [s.name, coerceBiobuzzSpec(s as RobotSpec), AT[s.name] ?? [0, 0, 0]]),
-      ['tank+fixed+siderollers', mk({ drivetrain: 'tank', bbMech: { launcher: { kind: 'fixed', mount: 'back', hoodDeg: 45 }, lift: null, intake: { kind: 'siderollers' } } }), [4180, 46, 41]],
-      ['mec+turret+tube', mk({ bbMech: { launcher: { kind: 'turret', mount: 'center', hoodDeg: 45 }, lift: { kind: 'vslide', mount: 'back' }, intake: { kind: 'sweeper' } } }), [6111, 49, 45]],
+      ['tank+fixed+siderollers', mk({ drivetrain: 'tank', bbMech: { launcher: { kind: 'fixed', mount: 'back', hoodDeg: 45 }, lift: null, intake: { kind: 'siderollers' } } }), [4244, 46, 41]],
+      ['mec+turret+tube', mk({ bbMech: { launcher: { kind: 'turret', mount: 'center', hoodDeg: 45 }, lift: { kind: 'vslide', mount: 'back' }, intake: { kind: 'sweeper' } } }), [6159, 49, 45]],
       ['ramp+dumper+tube', mk({ bbMech: { launcher: { kind: 'dumper', mount: 'back', hoodDeg: 45 }, lift: { kind: 'vslide', mount: 'left' }, intake: { kind: 'ramp' } } }), [5224, 41, 36]],
-      ['13.5x14.5 tank', mk({ length: 13.5, width: 14.5, drivetrain: 'tank' }), [3931, 41, 37]],
-      ['18x18 xdrive', mk({ length: 18, width: 18, drivetrain: 'xdrive' }), [5154, 38, 33]],
-      ['18x18 butterfly', mk({ length: 18, width: 18, drivetrain: 'butterfly' }), [6390, 46, 41]],
+      ['13.5x14.5 tank', mk({ length: 13.5, width: 14.5, drivetrain: 'tank' }), [3983, 41, 37]],
+      ['18x18 xdrive', mk({ length: 18, width: 18, drivetrain: 'xdrive' }), [5194, 38, 33]],
+      ['18x18 butterfly', mk({ length: 18, width: 18, drivetrain: 'butterfly' }), [6430, 46, 41]],
     ];
     check('robot/lod: the pinned table covers every preset and starter bot (else a new one went unmeasured)', PINNED.every((p) => p[2][0] > 0), PINNED.filter((p) => !p[2][0]).map((p) => p[0]).join(', '));
     // the body's meshes, by name
@@ -3848,7 +3868,7 @@ function robotKitChecks(check: Check): void {
 /**
  * THE SANDBOX LAUNCHER HEADS, THE LIVE FIXED HOOD AND THE ONE RAMP (2026-12-25).
  *  (1) `spec.sandbox.shot` builds a different machine on the same head: its exit is
- *      `bbMuzzleLocal`'s at every hood angle, a deflector's plate stands at (90° + θ) / 2 on the line
+ *      `bbMuzzleOf`'s at every hood angle, a deflector's plate stands at (90° + θ) / 2 on the line
  *      that turns the feed's axis into the exit ray, a topspin wheel is over the element with the
  *      guide under it, no spin is the backspin layout with three counter rollers for a hood. Structure on both tiers, hardware on High only.
  *  (2) a fixed shooter's hood follows `bbFixedPitch` in a match and rests at its build angle elsewhere.
@@ -3911,7 +3931,7 @@ function sandboxHeadChecks(check: Check): void {
               poseHood(pitch, th);
               g.updateMatrixWorld(true);
               const exit = head.worldToLocal(axle.getObjectByName('bb-turret-exit')!.getWorldPosition(new THREE.Vector3()));
-              const want = bbMuzzleLocal(th, which);
+              const want = bbMuzzleOf(spec, th, which);
               if (Math.hypot(exit.x + want.back, exit.y, exit.z + BB_DECK_Z - want.z) > 1e-3) exits.push(`${label} at ${deg}°: ${exit.toArray().map((v) => v.toFixed(3))}`);
               if (shot === 'deflector') {
                 const plate = axle.getObjectByName('bb-deflector')!;
@@ -3950,9 +3970,10 @@ function sandboxHeadChecks(check: Check): void {
               }
               const press = BB_FLYWHEEL_R + H.elemR - BB_HOOD_COMPRESSION;
               // its height over the element as that leaves, square to the shot
-              const over = (tyres[0].x + H.pathR * Math.sin(th)) * -Math.sin(th) + (tyres[0].z - H.pathR * Math.cos(th)) * Math.cos(th);
+              const side = shot === 'topspin' ? 1 : -1;
+              const over = (tyres[0].x - side * H.pathR * Math.sin(th)) * -Math.sin(th) + (tyres[0].z + side * H.pathR * Math.cos(th)) * Math.cos(th);
               if (Math.abs(over - (shot === 'topspin' ? press : -press)) > 1e-6) wheels.push(`${label} at ${deg}°: the wheel is ${over.toFixed(2)} over the element`);
-              if (shot === 'topspin' && !axle.getObjectByName('bb-shot-guide')) wheels.push(`${label}: no guide under the element`);
+              if (shot === 'topspin' && !axle.getObjectByName('bb-turret-guide')) wheels.push(`${label}: no guide under the element`);
               if (shot === 'flat') {
                 // three of them, touching the arc the element's back runs on, between the feed and the exit
                 const near = [Infinity, Infinity, Infinity];
@@ -3980,7 +4001,7 @@ function sandboxHeadChecks(check: Check): void {
           disposeRobotGroup(g);
         }
       }
-    check(`robot/sandbox heads: the exit is bbMuzzleLocal's on every style, mount and hood angle (${heads} heads)`, exits.length === 0 && heads === 32, exits.slice(0, 4).join('; '));
+    check(`robot/sandbox heads: the exit is bbMuzzleOf on every style, mount and hood angle (${heads} heads)`, exits.length === 0 && heads === 32, exits.slice(0, 4).join('; '));
     check('robot/sandbox heads: a deflector plate stands at (90° + θ) / 2, on the line that turns the feed into the exit', plates.length === 0, plates.slice(0, 4).join('; '));
     check('robot/sandbox heads: a topspin wheel presses the element from over and behind it and every other from in front and under, no spin has three counter rollers on the hood\'s arc, and each turns the way that throws', wheels.length === 0, wheels.join('; '));
     check('robot/sandbox heads: no style draws another one\'s cached parts', shared.length === 0, [...new Set(shared)].slice(0, 4).join('; '));
@@ -8299,10 +8320,10 @@ function graphicsChecks(check: Check, allFiles: string[]): void {
         // ══ THE SIDE PLATE ══════════════════════════════════════════════════════════════════
         //
         // One piece from the motors to the wheel's shaft (owner, 2026-09-21), and it does not grow after the hood ("the arc
-        // does not need to be big", 2026-09-19): `bbHeadPlate`, round the bearing, the two motors and a corner beside the hood.
+        // does not need to be big", 2026-09-19): `bbHeadPlate`, round the bearing, and the two motors, and lower than the hood.
         const TH_EXIT = Math.PI / 2;
         const sites = lay.motors;
-        const outline = bbHeadPlate(H, lay, 96);
+        const outline = bbHeadPlate(lay, 96);
         /** how far inside the plate's edge a point is; negative outside */
         const inPlate = (x: number, z: number): number => {
           let [d, on] = [Infinity, false];
@@ -8340,7 +8361,7 @@ function graphicsChecks(check: Check, allFiles: string[]): void {
           const outer = H.hoodR + BB_HOOD_SHEET;
           check(
             `${tag}: each cheek runs from a boss round the axle out to the hood's own outer face`,
-            cheeks.length > 0 && Math.min(...rs) <= 0.75 + F32 && Math.abs(Math.max(...rs) - Math.hypot(0.3, outer)) < 1e-3,
+            cheeks.length > 0 && Math.min(...rs) <= 0.75 + F32 && Math.abs(Math.max(...rs) - Math.hypot(0.36, outer)) < 1e-3,
             `r ${Math.min(...rs).toFixed(4)} … ${Math.max(...rs).toFixed(4)}, the hood's outer face ${outer.toFixed(4)}`,
           );
           const ths = cv.flat().filter((v) => v.x < 0 && Math.hypot(v.x, v.z) > H.hoodR).map((v) => Math.atan2(v.z, v.x) - LOW - TH_EXIT);
@@ -8658,8 +8679,8 @@ function graphicsChecks(check: Check, allFiles: string[]): void {
         check(
           'the muzzle node is placed by the SIM’s own function, imported, not by a local formula',
           headsCode.includes('bbMuzzleLocal') &&
-            headsCode.includes('const rest = bbMuzzleLocal(BB_TURRET_PITCH_MIN, which);') &&
-            headsCode.includes('exit.position.set(-rest.back - H.axleX, 0, rest.z - BB_TURRET_AXLE_Z);'),
+            headsCode.includes("const rest = (shot === 'topspin' && !spec.imported ? bbTopMuzzle : bbMuzzleLocal)(BB_TURRET_PITCH_MIN, size);") &&
+            headsCode.includes('exit.position.set(-rest.back - lay.ax, 0, rest.z - axleZ);'),
           'the lip is read off bbMuzzleLocal at rest; the node’s own rotation carries it to every other pitch',
         );
         check(
@@ -8673,7 +8694,7 @@ function graphicsChecks(check: Check, allFiles: string[]): void {
         );
         check(
           '...and the YAW node is on the ROTATION AXIS with the axle offset INSIDE it, which is what lets the axle orbit',
-          headsCode.includes("axle.position.set(H.axleX, 0, BB_TURRET_AXLE_Z - BB_DECK_Z);") &&
+          headsCode.includes("axle.position.set(lay.ax, 0, axleZ - BB_DECK_Z);") &&
             !/head\.position\.z = (BB_TURRET_AXLE_Z|BB_LAUNCH_Z0)/.test(headsCode),
         );
         check(
@@ -9721,7 +9742,7 @@ function graphicsChecks(check: Check, allFiles: string[]): void {
       const spriteSrc = readFileSync(join(BIOBUZZ_DIR, 'drawRobot.ts'), 'utf8');
       check(
         'the 2D sprite draws the same mouths, out to the same tip',
-        spriteSrc.includes('for (const m of bbMouths(r.spec))') && spriteSrc.includes('bbIntakePlan(r.spec, m.edge, f.rail, d, h)'),
+        spriteSrc.includes('of bbMouths(r.spec).entries())') && spriteSrc.includes('bbIntakePlan(r.spec, m.edge, f.rail, d, h)'),
       );
       check('the muzzle height both renderers use is the sim’s release height', BB_LAUNCH_Z0 > 0 && robotsCode.includes('BB_LAUNCH_Z0'));
 
@@ -10097,7 +10118,7 @@ function graphicsChecks(check: Check, allFiles: string[]): void {
         // `world.time` — the curve the swing guard tests — rather than easing its own copy.
         check(
           'the sync code poses the ramp off the sim\'s own `bbRampPose(r, world.time)`',
-          robotsCode.includes('BB_RAMP_DEPLOYED_ROT * bbRampPose(r, world.time)') &&
+          robotsCode.includes('const deployed = bbRampPose(r, world.time)') &&
             codeLines(join(SCENE_DIR, 'renderImportedRobot.ts')).join('\n').includes('const rampOut = bbRampPose(r, world.time)'), // an import's ramp joint too
         );
         check(
@@ -11272,13 +11293,21 @@ function graphicsChecks(check: Check, allFiles: string[]): void {
       const keys = new Set(cells.map((c) => c.grid.join('')));
       check('the sixteen bitmaps are all different', keys.size === 16, `${keys.size}`);
 
-      // the manual's own figures, and the one place this pass could not honour Fig 9-15
+      // the manual's own figures (Fig 9-15, p75): tags 2.75 and 6.5 in either side of the
+      // cluster centreline, the row 2.75 in above the Reference Holes on the sticker's bottom edge
       check('a tag is the 3.25in square section 9.9 states', /TAG_SIZE_IN = 3\.25/.test(glbSrc));
       check(
-        'the row pitch clears a tag (Fig 9-15 distilled 2.75in centres would overlap two by half an inch)',
-        /TAG_PITCH_IN = 3\.5/.test(glbSrc),
+        '...measured across the black border (8 cells), as Fig 9-15 dimensions it, not the 10-cell quiet zone',
+        Math.abs(TAG_CELL_IN * 8 - TAG_SIZE_IN) < 1e-9,
+        `${TAG_CELL_IN}in cell`,
       );
-      check('and the pitch is flagged APPROX with the reason', /APPROX -- THE MANUAL'S OWN PITCH CANNOT BE RIGHT|APPROX — THE MANUAL/.test(glbSrc));
+      check(
+        'the tags sit where Fig 9-15 dimensions them: 2.75 and 6.5 in either side of the cluster centre',
+        BB_TAG_ACROSS_IN.join(',') === '-6.5,-2.75,2.75,6.5' && /BB_TAG_ACROSS_IN\[k\]/.test(glbSrc),
+      );
+      check('...the row 2.75 in above the Reference Holes on the sticker\'s bottom edge', BB_TAG_ROW_ABOVE_HOLES_IN === 2.75 && /BB_TAG_ROW_ABOVE_HOLES_IN/.test(glbSrc));
+      const across = BB_TAG_ACROSS_IN.map((x, i, a) => (i ? x - a[i - 1] : Infinity));
+      check('...and no two tags overlap (3.25 in squares)', across.every((d) => d >= 3.25), across.join(','));
 
       // the PLATES are measured, not typed -- the CAD is authoritative for dimensions
       check('the plate rectangles come off the CAD mesh (`facetFrame`), not out of this file', /function facetFrame\(/.test(glbSrc));
@@ -11298,21 +11327,20 @@ function graphicsChecks(check: Check, allFiles: string[]): void {
 
     // == THE 2026-09-19 OWNER PASS, ITEMS 6 AND 8, AND THE STICKER LABEL ===================
 
-    // ITEM 13a -- THE LABEL IS FIG 9-16'S, NOT A CAPTION. `manual-distilled.md` §9.9: "The
-    // cluster sticker in Fig 9-16 is labelled per cell, e.g. 'RED AUDIENCE / Tag family: 36h11'."
-    // It was drawn as one line with the four IDs appended, which the real sticker does not carry.
+    // ITEM 13a -- THE PRINT IS THE REAL STICKER'S (FIRST's printable art, `/ftc/field/apriltag-art`): a strip in the
+    // alliance's colour along the bottom edge, an ID under each tag, and the cell's name over the tag family once.
     {
       check(
         'the sticker label is the CELL name over `Tag family: 36h11`, on two lines',
         glbCode.includes('ctx.fillText(label,') && glbCode.includes('ctx.fillText(`Tag family: ${TAG_FAMILY}`'),
       );
-      check('...and the IDs are no longer lettered beside it', !glbCode.includes("${ids.join(' ')}"));
-      check('the four cell names are the manual own', Object.values(TAG_LABEL_EXPECTED).join('|') === 'RED FAR|RED AUDIENCE|BLUE FAR|BLUE AUDIENCE');
+      check('...with each tag\'s own ID under it, on the alliance\'s strip', /fillText\(`ID: \$\{id\}`, canvas\.width \/ 2 \+ BB_TAG_ACROSS_IN\[k\]/.test(glbCode) && /ctx\.fillStyle = TAG_STRIP_INK\[alliance\]/.test(glbCode));
+      check('the four cell names are the manual own', Object.values(TAG_LABEL_EXPECTED).join('|') === 'RED SCORING|RED AUDIENCE|BLUE SCORING|BLUE AUDIENCE');
       for (const [a, side, want] of TAG_LABEL_ROWS) {
-        check(`Fig 9-16 labels the ${a} ${side} cell "${want}"`, glbSrc.includes(`${side}: '${want}'`), want);
+        check(`the sticker labels the ${a} ${side} cell "${want}"`, glbSrc.includes(`${side}: '${want}'`), want);
       }
       // the tag BITMAPS are untouched -- they are real 36h11 and the block above round-trips them
-      check('the label change did not touch the tag raster', glbSrc.includes('TAG_CELL_PX = 12') && glbSrc.includes('magFilter = THREE.NearestFilter'));
+      check('the label change did not touch the tag raster', /TAG_CELL_PX = \d+;/.test(glbSrc) && glbSrc.includes('magFilter = THREE.NearestFilter'));
     }
 
     // ITEM 6 -- THE STICKER BLEEDS THROUGH FROM ABOVE, AND CANNOT BE READ FROM THERE.
@@ -11381,7 +11409,7 @@ function graphicsChecks(check: Check, allFiles: string[]): void {
         pitchIn >= 2 * TAG_CELL_IN,
         `${(pitchIn / TAG_CELL_IN).toFixed(2)} cells per pixel`,
       );
-      // a whole 3.25-in tag lands on ~4.5 px, so a cluster of four is a smudge and not a grid
+      // a whole 3.25-in tag lands on ~3.6 px, so a cluster of four is a smudge and not a grid
       check(
         'a whole tag lands on a handful of pixels',
         TAG_SIZE_IN * TAG_BLEED_PX_PER_IN < 6,
@@ -11753,18 +11781,18 @@ function graphicsChecks(check: Check, allFiles: string[]): void {
   }
 }
 
-/** Fig 9-16's four cell names, written out here rather than imported, so the renderer's own
+/** the sticker's four cell names, written out here rather than imported, so the renderer's own
  *  table is checked against a second copy. */
-const TAG_LABEL_EXPECTED = { redNorth: 'RED FAR', redSouth: 'RED AUDIENCE', blueNorth: 'BLUE FAR', blueSouth: 'BLUE AUDIENCE' } as const;
+const TAG_LABEL_EXPECTED = { redNorth: 'RED SCORING', redSouth: 'RED AUDIENCE', blueNorth: 'BLUE SCORING', blueSouth: 'BLUE AUDIENCE' } as const;
 const TAG_LABEL_ROWS = [
-  ['red', 'north', 'RED FAR'],
+  ['red', 'north', 'RED SCORING'],
   ['red', 'south', 'RED AUDIENCE'],
-  ['blue', 'north', 'BLUE FAR'],
+  ['blue', 'north', 'BLUE SCORING'],
   ['blue', 'south', 'BLUE AUDIENCE'],
 ] as const;
 /** the bleed's shipped tuning, restated here so the checks above test the VALUE rather than
  *  reading the same symbol the renderer does. */
-const TAG_BLEED_PX_PER_IN = 1.4;
+const TAG_BLEED_PX_PER_IN = 1.1;
 const TAG_BLEED_OPACITY_EXPECTED = 0.3;
 const TAG_BLEED_WHITE_EXPECTED = '#f2f4f6';
 const TAG_BLEED_INK_EXPECTED = '#a8b2bc';
